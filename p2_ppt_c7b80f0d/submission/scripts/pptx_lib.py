@@ -615,15 +615,33 @@ def numbers_equivalent(raw_a: str, raw_b: str) -> bool:
     return False
 
 
+_STRUCTURAL_REF_PATTERNS = [
+    re.compile(
+        r"(?:Fig(?:ure)?s?\.?|Tab(?:le)?s?\.?|Sec(?:tion)?s?\.?|Eq(?:uation)?s?\.?|"
+        r"Alg(?:orithm)?\.?|Appendix|App\.?|Slide|Page|图|表|节|式|章)\s*\d+(?:\.\d+)*[a-zA-Z]?",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\[\s*\d+(?:\s*[,–\-]\s*\d+)*\s*\]"),
+]
+
+
 def number_matches_text(target_raw: str, source_text: str) -> bool:
-    """Check whether target_raw matches any number in source_text with strict unit & sign checks."""
+    """Check whether target_raw matches any number in source_text with strict unit & sign checks.
+
+    Masks structural references (e.g. 'Table 2', 'Fig. 3', '[2]') in source_text so
+    a declared numeric claim '2' cannot falsely match a figure/table/citation number.
+    """
     if not target_raw or not source_text:
         return False
     t_val, t_unit, _ = parse_number_value(target_raw)
     if t_val is None:
         return normalize_num_str(target_raw).lower() in normalize_num_str(source_text).lower()
 
-    candidates = extract_numbers_from_text(source_text, apply_whitelist=False)
+    masked_src = source_text
+    for pat in _STRUCTURAL_REF_PATTERNS:
+        masked_src = pat.sub(lambda m: " " * len(m.group(0)), masked_src)
+
+    candidates = extract_numbers_from_text(masked_src, apply_whitelist=False)
     for c in candidates:
         if numbers_equivalent(target_raw, c["raw"]):
             return True
@@ -1317,27 +1335,90 @@ def fit_font_size(
 # ---------------------------------------------------------------------------
 
 
+_CONTRACT_META_KEYS = {
+    "pptx",
+    "pptx_file",
+    "pptx_filename",
+    "deck",
+    "deck_file",
+    "slides_pptx",
+    "pdf",
+    "pdf_file",
+    "pdf_filename",
+    "files",
+    "artifacts",
+    "result_json",
+    "result_schema",
+    "result",
+    "required_fields",
+    "required",
+    "fields",
+    "properties",
+    "additionalProperties",
+    "forbid_extra_fields",
+    "status_values",
+    "status_key",
+    "inline_fields",
+    "type",
+    "title",
+    "description",
+    "$schema",
+    "version",
+}
+
+_FILE_EXT_RE = re.compile(r"\.(?:pptx|potx|pdf|png|jpg|jpeg|json|md|txt|csv|tsv|yaml|yml)$", re.IGNORECASE)
+
+
 def parse_output_contract(case_data: Dict[str, Any], task_text: str) -> Dict[str, Any]:
-    """Extract output_contract filenames, required keys, inline fields, and status enum."""
-    raw_contract = (
+    """Extract output_contract filenames, required keys (JSON Schema, plain dict, or list), inline fields, and status enum."""
+    raw_orig = (
         case_data.get("output_contract")
-        or case_data.get("contract")
-        or case_data.get("expected_outputs")
-        or {}
+        if "output_contract" in case_data
+        else (case_data.get("contract") if "contract" in case_data else case_data.get("expected_outputs"))
     )
-    if isinstance(raw_contract, list):
-        raw_contract = {"files": raw_contract}
-    elif not isinstance(raw_contract, dict):
-        raw_contract = {}
 
     pptx_name = "presentation.pptx"
     pdf_name: Optional[str] = None
     result_name = "result.json"
     required_fields: List[str] = []
     inline_fields: List[str] = []
+    field_descriptions: Dict[str, str] = {}
     status_values: Optional[List[str]] = None
     status_key = "status"
     forbid_extra = False
+
+    raw_contract: Dict[str, Any] = {}
+    if isinstance(raw_orig, list):
+        # List can contain filenames (e.g. "presentation.pptx") and/or result field names (e.g. ["可编辑演示文件", "页级证据映射", "渲染与版本记录"])
+        file_items: List[Any] = []
+        for item in raw_orig:
+            if isinstance(item, str):
+                s = item.strip()
+                if not s:
+                    continue
+                if _FILE_EXT_RE.search(s):
+                    file_items.append(s)
+                else:
+                    required_fields.append(s)
+                    inline_fields.append(s)
+            elif isinstance(item, dict):
+                fname = item.get("path") or item.get("filename")
+                if isinstance(fname, str) and _FILE_EXT_RE.search(fname):
+                    file_items.append(item)
+                elif isinstance(item.get("name"), str):
+                    nm = item["name"].strip()
+                    if _FILE_EXT_RE.search(nm):
+                        file_items.append(item)
+                    else:
+                        required_fields.append(nm)
+                        inline_fields.append(nm)
+                        if isinstance(item.get("description"), str):
+                            field_descriptions[nm] = item["description"]
+        raw_contract = {"files": file_items}
+    elif isinstance(raw_orig, dict):
+        raw_contract = raw_orig
+    else:
+        raw_contract = {}
 
     # Inspect explicit pptx / file declarations
     for k in ("pptx", "pptx_file", "pptx_filename", "deck", "deck_file", "presentation", "slides_pptx"):
@@ -1398,6 +1479,8 @@ def parse_output_contract(case_data: Dict[str, Any], task_text: str) -> Dict[str
                         ptype = next((t for t in ptype if t != "null"), ptype[0] if ptype else "string")
                     if isinstance(ptype, str):
                         property_types[str(pk)] = ptype
+                    if isinstance(pspec.get("description"), str):
+                        field_descriptions[str(pk)] = pspec["description"]
                     if pspec.get("required") is True and pk not in required_fields:
                         required_fields.append(str(pk))
                     if pk in ("status", "case_status") and isinstance(pspec.get("enum"), list):
@@ -1414,6 +1497,23 @@ def parse_output_contract(case_data: Dict[str, Any], task_text: str) -> Dict[str
         if isinstance(raw_contract.get("inline_fields"), list):
             inline_fields.extend(str(x) for x in raw_contract["inline_fields"])
 
+    # Handle plain dict style: {"editable_presentation": "可编辑演示文件：...", "slide_evidence_map": "...", ...}
+    if isinstance(raw_orig, dict):
+        for k, v in raw_orig.items():
+            ks = str(k).strip()
+            if not ks or ks in _CONTRACT_META_KEYS:
+                continue
+            # If value is a .pptx/.pdf filename under a non-meta key, still record as required field AND detect pptx filename
+            if isinstance(v, str):
+                if v.lower().endswith(".pptx") and pptx_name == "presentation.pptx":
+                    pptx_name = Path(v).name
+                    pdf_name = Path(pptx_name).stem + ".pdf"
+                field_descriptions[ks] = v
+            elif isinstance(v, dict) and isinstance(v.get("description"), str):
+                field_descriptions[ks] = v["description"]
+            required_fields.append(ks)
+            inline_fields.append(ks)
+
     dedup_rf = list(dict.fromkeys(required_fields))
     dedup_ap = list(dict.fromkeys(allowed_properties))
 
@@ -1424,11 +1524,12 @@ def parse_output_contract(case_data: Dict[str, Any], task_text: str) -> Dict[str
         "required_fields": dedup_rf,
         "allowed_properties": dedup_ap,
         "property_types": property_types,
+        "field_descriptions": field_descriptions,
         "inline_fields": list(dict.fromkeys(inline_fields)),
         "status_key": status_key,
         "status_values": status_values or ["complete", "incomplete", "blocked", "failed"],
         "forbid_extra_fields": forbid_extra,
-        "raw": raw_contract,
+        "raw": raw_orig if raw_orig is not None else {},
     }
 
 

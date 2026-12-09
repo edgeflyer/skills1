@@ -194,17 +194,31 @@ def discover_inputs(input_dir: Path, case_data: Dict[str, Any], task_text: str) 
             if starting_deck is None:
                 starting_deck = d
 
-    # If a single .pptx remains uncategorized, check task_text for edit/adapt cues
+    # If an uncategorized .pptx remains, do NOT trigger on generic task.md words like "edit/adapt".
+    # Only treat it as starting_deck if it already contains real multi-slide body content (>= 3 non-sample slides);
+    # otherwise treat it as template_file!
     remaining_decks = [d for d in decks if d != template_file and d != starting_deck]
-    if remaining_decks:
-        edit_cue = bool(
-            re.search(r"\b(starting\s+deck|existing\s+deck|edit|adapt|revise|update\s+the\s+deck)\b|现有.{0,4}PPT|起始.{0,4}PPT|原地修改", task_text or "", re.IGNORECASE)
-        )
-        for d in remaining_decks:
-            if edit_cue and starting_deck is None:
-                starting_deck = d
-            elif template_file is None:
-                template_file = d
+    for d in remaining_decks:
+        is_substantive_deck = False
+        if d.suffix.lower() == ".pptx":
+            try:
+                inv = lib.inspect_starting_deck(d)
+                substantive_slides = 0
+                for sl in inv.get("slides") or []:
+                    texts = " ".join(str(el.get("text_preview") or "") for el in (sl.get("elements") or []))
+                    low_t = texts.lower()
+                    if len(texts.strip()) >= 80 and not any(
+                        ph in low_t for ph in ("sample slide", "click to add", "lorem ipsum", "template slide", "示例页")
+                    ):
+                        substantive_slides += 1
+                if substantive_slides >= 3:
+                    is_substantive_deck = True
+            except Exception:
+                is_substantive_deck = False
+        if is_substantive_deck and starting_deck is None:
+            starting_deck = d
+        elif template_file is None:
+            template_file = d
 
     # If starting_deck exists without a separate template, starting_deck also provides the template masters
     if template_file is None and starting_deck is not None:
@@ -1365,9 +1379,13 @@ def main() -> None:
         },
     )
 
-    # 2. Read /input/case.json and task.md
+    # 2. Read /input/case.json and task.md (with recursive fallback search for task.md)
     case_path = input_dir / "case.json"
     task_path = input_dir / "task.md"
+    if not task_path.exists():
+        found_tasks = [p for p in sorted(input_dir.rglob("*")) if p.is_file() and p.name.lower() == "task.md"]
+        if found_tasks:
+            task_path = found_tasks[0]
     case_data = lib.read_json(case_path, {}) if case_path.exists() else {}
     if not isinstance(case_data, dict):
         case_data = {}

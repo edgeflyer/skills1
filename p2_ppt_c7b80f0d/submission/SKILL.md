@@ -93,7 +93,7 @@ python3 "$S/finish.py" --final
 6. 讲稿重合度 ≤0.35；
 7. 主线 5 个 `role` 齐全、严守页数约束、双语语速估算（中 4.5 字/秒、英 2.2 词/秒）≤1.1× 目标时长。
 
-`hard_fail` 或 `PLAN_PENDING` 判 `incomplete`；`soft_warning` 不阻止 `complete`。
+`hard_fail` 或 `PLAN_PENDING` 判 `incomplete`；`soft_warning` 不阻止 `complete`。完成后检查 `/app/output/result.json` 是否已包含 `/input/case.json` 中 `output_contract` 的每一个键，若缺项立即补齐。
 
 ## Failure modes
 

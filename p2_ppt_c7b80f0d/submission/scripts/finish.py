@@ -863,29 +863,87 @@ def build_result_and_audit(
     if contract["status_key"] != "status":
         full_result["status"] = mapped_status
 
-    # Inline any contract-named fields explicitly
+    # Inline any contract-named fields explicitly (supports JSON Schema, plain dict, and string-list contracts!)
     inline_set = set(contract.get("inline_fields") or []) | set(contract.get("required_fields") or [])
+    field_descs = contract.get("field_descriptions") or {}
+    c5_check = next((c for c in (verification.get("checks") or []) if c.get("check") == "5_render_verification"), {})
+
+    editable_pres_payload = {
+        "pptx": contract["pptx_filename"],
+        "total_slides": deck_state["total_slides"],
+        "template_file": layout_report.get("template_file"),
+        "edit_mode": bool(deck_state.get("edit_mode")),
+        "slides": [
+            {
+                "slide_index": s.get("slide_index", s["slide_no"]),
+                "role": s["role"],
+                "claim_title": s["claim_title"],
+                "bullets_count": len(s.get("final_bullets") or s.get("bullets") or []),
+                "figure_id": (s.get("figure") or {}).get("id"),
+                "has_notes": bool(s.get("notes")),
+            }
+            for s in (deck_state.get("slides") or [])
+        ],
+    }
+    render_version_payload: Dict[str, Any] = {
+        "pptx": contract["pptx_filename"],
+        "pdf": artifacts["pdf"],
+        "previews": artifacts["previews"],
+        "rendered": rendered,
+        "template_file": layout_report.get("template_file"),
+        "font_substitutions": layout_report.get("font_substitutions") or [],
+        "cjk_font": layout_report.get("cjk_font"),
+        "pdf_fonts": c5_check.get("pdf_fonts") or [],
+        "changes": list(deck_state.get("changes") or []),
+    }
+    if artifacts.get("before_after_diff"):
+        render_version_payload["before_after_diff"] = artifacts["before_after_diff"]
+
     inline_map = {
         "evidence_map": evidence_map,
+        "slide_evidence_map": evidence_map,
         "layout_report": layout_report,
         "verification": verification,
+        "editable_presentation": editable_pres_payload,
+        "render_and_version_record": render_version_payload,
+        "render_record": render_version_payload,
+        "version_record": render_version_payload,
         "pptx_path": contract["pptx_filename"],
         "pdf_path": artifacts["pdf"] or "",
         "previews": artifacts["previews"],
         "slides": evidence_map.get("slides") or [],
-        "deck_summary": {
-            "total_slides": deck_state["total_slides"],
-            "roles": [s["role"] for s in (deck_state.get("slides") or [])],
-            "pptx": contract["pptx_filename"],
-        },
+        "deck_summary": editable_pres_payload,
     }
+
+    has_large_inline = False
     for fname in inline_set:
-        if fname in inline_map and fname not in full_result:
+        if fname in full_result:
+            continue
+        if fname in inline_map:
             full_result[fname] = inline_map[fname]
+            if fname in ("evidence_map", "slide_evidence_map", "layout_report", "verification", "slides"):
+                has_large_inline = True
+            continue
+        # Semantic match on English/Chinese contract key name + description
+        hint_text = f"{fname} {field_descs.get(fname, '')}".lower()
+        if any(k in hint_text for k in ("证据映射", "evidence_map", "evidence map", "页级证据", "evidence")):
+            full_result[fname] = evidence_map
+            has_large_inline = True
+        elif any(k in hint_text for k in ("渲染", "版本记录", "render", "version_record", "font", "preview", "导出")):
+            full_result[fname] = render_version_payload
+        elif any(k in hint_text for k in ("演示文件", "可编辑", "presentation", "pptx", "slide_deck", "deck", "幻灯片")):
+            full_result[fname] = editable_pres_payload
+        elif any(k in hint_text for k in ("核验", "校验", "verify", "verification", "check")):
+            full_result[fname] = verification
+            has_large_inline = True
+        elif any(k in hint_text for k in ("版面", "布局", "layout")):
+            full_result[fname] = layout_report
+            has_large_inline = True
+        elif any(k in hint_text for k in ("总结", "摘要", "summary")):
+            full_result[fname] = f"{deck_state['total_slides']} slides generated from {paper['file']} ({contract['pptx_filename']})"
 
     # Enforce <= 20 KB cap on result.json (excluding contract-mandated large inline fields)
     max_bytes = 20 * 1024
-    has_large_inline = any(k in inline_set for k in ("evidence_map", "layout_report", "verification", "slides"))
     if not has_large_inline:
         raw_bytes = len(json.dumps(full_result, ensure_ascii=False, indent=2).encode("utf-8"))
         if raw_bytes > max_bytes:
@@ -1080,12 +1138,49 @@ def main() -> None:
         rendered=rendered,
         output_dir=output_dir,
     )
-    # Check 1 post-serialization contract check: ensure every required field is present
+
+    # Check 1 contract completeness enforcement: EVERY output_contract required field must exist AND be non-empty!
+    def _is_empty_contract_val(v: Any) -> bool:
+        return v is None or v == "" or v == [] or v == {}
+
+    # Allow genuinely empty lists for naturally empty fields like 'changes' / 'uncertainty' when there are none
+    allow_empty_fields = {"changes", "uncertainty", "warnings"}
     missing_req = [rf for rf in (contract.get("required_fields") or []) if rf not in result_obj]
-    if missing_req:
-        c1["hard_fails"].append({"code": "CONTRACT_FIELD_MISSING", "detail": f"Missing required result fields: {', '.join(missing_req)}"})
+    empty_req = [
+        rf
+        for rf in (contract.get("required_fields") or [])
+        if rf in result_obj and rf not in allow_empty_fields and _is_empty_contract_val(result_obj[rf])
+    ]
+    if missing_req or empty_req:
+        if missing_req:
+            msg = f"Missing required output_contract fields in result.json: {', '.join(missing_req)}"
+            c1["hard_fails"].append({"code": "CONTRACT_FIELD_MISSING", "detail": msg})
+            all_hard.append({"code": "CONTRACT_FIELD_MISSING", "detail": msg})
+        if empty_req:
+            msg = f"Empty required output_contract fields in result.json: {', '.join(empty_req)}"
+            c1["hard_fails"].append({"code": "CONTRACT_FIELD_EMPTY", "detail": msg})
+            all_hard.append({"code": "CONTRACT_FIELD_EMPTY", "detail": msg})
         c1["status"] = "fail"
+        case_status = "incomplete"
+        if not args.final and elapsed <= 600:
+            next_action = "repair"
+        verification["case_status"] = case_status
+        verification["summary"]["hard_fail_count"] = len(all_hard)
         lib.atomic_write_json(output_dir / "verification.json", verification)
+        # Re-serialize result_obj with honest 'incomplete' status!
+        result_obj, audit_obj = build_result_and_audit(
+            meta=meta,
+            deck_state=deck_state,
+            evidence_map=evidence_map,
+            layout_report=layout_report,
+            verification=verification,
+            spans_map=spans_map,
+            figures_map=figures_map,
+            case_status=case_status,
+            preview_paths=preview_paths,
+            rendered=rendered,
+            output_dir=output_dir,
+        )
 
     lib.atomic_write_json(output_dir / contract["result_filename"], result_obj)
     if audit_obj is not None:
