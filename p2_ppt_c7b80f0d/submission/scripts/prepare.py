@@ -62,18 +62,18 @@ def probe_environment() -> Dict[str, Any]:
     tesseract_bin = shutil.which("tesseract")
     font_info = lib.discover_fonts()
 
-    # python-pptx is preferred, NOT mandatory: pptx_lib provides a pure-stdlib OOXML fallback!
+    # python-pptx is optional (stdlib_ooxml fallback); soffice/pdftoppm are optional (graceful no-render incomplete fallback)!
+    # Only fail ENV_MISSING if NO PDF text extractor exists at all.
     missing_required: List[str] = []
     if not mods["fitz"] and not pdftotext_bin:
         missing_required.append("PyMuPDF (fitz) or pdftotext")
-    if not soffice_bin:
-        missing_required.append("soffice/libreoffice")
-    if not pdftoppm_bin:
-        missing_required.append("pdftoppm")
+
+    render_available = bool(soffice_bin and pdftoppm_bin)
 
     return {
         "python_modules": mods,
         "pptx_backend": "python-pptx" if mods["pptx"] else "stdlib_ooxml",
+        "render_available": render_available,
         "resources_yaml_path": resources_yaml_path,
         "resources_yaml_preview": resources_yaml_preview,
         "binaries": {
@@ -1484,6 +1484,10 @@ def main() -> None:
     figures_list: List[Dict[str, Any]] = []
     tables_map: Dict[str, Dict[str, Any]] = {}
     parse_warnings: List[str] = []
+    if not env_info.get("render_available", True):
+        parse_warnings.append(
+            "Renderer unavailable (missing soffice or pdftoppm); PPTX will be built without PDF/PNG rendering and marked incomplete."
+        )
     low_text_pages: List[int] = []
     ocr_pages: List[int] = []
     parse_status = "ok"

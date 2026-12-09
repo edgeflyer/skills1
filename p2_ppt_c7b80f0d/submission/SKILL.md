@@ -31,7 +31,7 @@ python3 "$S/build.py" && python3 "$S/finish.py"
 
 ### 3. 定向修复与兜底落盘
 
-若 stdout 末行 `next="repair"`，仅修改 `repair_targets` 指定的页（精简超长标题至 12–18 字或 ≤10 英文词以保 ≥26pt 视觉层级、换 `span_id`、改数字/表格行列；若报自定义契约字段缺失，写入 `/app/work/plan/result_extra.json`），再重跑一次完整 `build.py && finish.py`（最多 1 轮）；异常无法渲染时用 `--final` 落盘：
+若 stdout 末行 `next="render"`（无报错、仅缺渲染），直接运行 `python3 "$S/finish.py"`；若 `next="repair"`，仅修改 `repair_targets` 指定的页（精简超长标题至 12–18 字或 ≤10 英文词以保 ≥26pt 视觉层级、换 `span_id`、改数字/表格行列；若报自定义契约字段缺失，写入 `/app/work/plan/result_extra.json`），再重跑一次完整 `build.py && finish.py`（最多 1 轮）；异常无法渲染时用 `--final` 落盘：
 
 ```bash
 # 定向修复后重跑（最多 1 轮）

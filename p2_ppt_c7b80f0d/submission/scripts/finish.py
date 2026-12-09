@@ -45,7 +45,8 @@ def render_deck(
     warnings: List[str] = []
 
     if not soffice_bin or not pdftoppm_bin:
-        return False, [], ["soffice or pdftoppm unavailable for rendering"], "ENV_MISSING"
+        # Degrade gracefully to no-render incomplete (do NOT crash with ENV_MISSING!)
+        return False, [], ["Renderer unavailable (soffice or pdftoppm missing); skipping PDF/PNG render and marking result incomplete."], None
 
     lo_profile = (work_dir / "lo_profile").resolve()
     lo_profile.mkdir(parents=True, exist_ok=True)
@@ -508,8 +509,8 @@ def check_5_render_verification(
                 repair_targets.append({"slide_no": sno, "code": "BLANK_SLIDE", "hint": "Slide rendered blank"})
                 continue
 
-            # pdftotext title & bullet visibility check
-            title_clean = re.sub(r"\s+", "", sl["claim_title"]).lower()
+            # pdftotext title & bullet visibility check (use rendered_title when deterministically shortened)
+            title_clean = re.sub(r"\s+", "", sl.get("rendered_title") or sl["claim_title"]).rstrip("….").lower()
             extract_src = pdftotext_pages[idx] if idx < len(pdftotext_pages) else page_text
             extract_clean = re.sub(r"\s+", "", extract_src).lower()
             probe = title_clean[: min(12, len(title_clean))]
@@ -778,6 +779,67 @@ def check_7_storyline_and_pacing(
 # ---------------------------------------------------------------------------
 
 
+def _schema_type_matches(val: Any, expected_type: Optional[str]) -> bool:
+    if not expected_type:
+        return True
+    if expected_type == "string":
+        return isinstance(val, str)
+    if expected_type == "array":
+        return isinstance(val, list)
+    if expected_type == "object":
+        return isinstance(val, dict)
+    if expected_type == "integer":
+        return isinstance(val, int) and not isinstance(val, bool)
+    if expected_type == "number":
+        return isinstance(val, (int, float)) and not isinstance(val, bool)
+    if expected_type == "boolean":
+        return isinstance(val, bool)
+    return True
+
+
+def _validate_and_load_result_extra(
+    work_dir: Optional[Path],
+    contract: Dict[str, Any],
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Validate optional /app/work/plan/result_extra.json against contract keys, non-emptiness, and schema types."""
+    valid_overrides: Dict[str, Any] = {}
+    invalid_errors: List[Dict[str, Any]] = []
+    if work_dir is None:
+        return valid_overrides, invalid_errors
+    extra_path = work_dir / "plan" / "result_extra.json"
+    if not extra_path.exists():
+        return valid_overrides, invalid_errors
+    try:
+        extra_data = json.loads(extra_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        invalid_errors.append({"code": "CONTRACT_FIELD_INVALID", "detail": f"Invalid JSON in result_extra.json: {exc}"})
+        return valid_overrides, invalid_errors
+    if not isinstance(extra_data, dict):
+        invalid_errors.append({"code": "CONTRACT_FIELD_INVALID", "detail": "result_extra.json root must be a JSON object"})
+        return valid_overrides, invalid_errors
+
+    allowed_keys = set(contract.get("required_fields") or []) | set(contract.get("allowed_properties") or [])
+    prop_types = contract.get("property_types") or {}
+    protected = {"case_id", "status", contract.get("status_key") or "status"}
+
+    for ek, ev in extra_data.items():
+        if ek in protected:
+            invalid_errors.append({"code": "CONTRACT_FIELD_INVALID", "field": ek, "detail": f"result_extra.json cannot override protected key '{ek}'"})
+            continue
+        if allowed_keys and ek not in allowed_keys:
+            invalid_errors.append({"code": "CONTRACT_FIELD_INVALID", "field": ek, "detail": f"Key '{ek}' in result_extra.json is not in output_contract required/allowed fields"})
+            continue
+        if ev is None or ev == "" or ev == [] or ev == {}:
+            invalid_errors.append({"code": "CONTRACT_FIELD_INVALID", "field": ek, "detail": f"Key '{ek}' in result_extra.json must be non-empty"})
+            continue
+        exp_t = prop_types.get(ek)
+        if not _schema_type_matches(ev, exp_t):
+            invalid_errors.append({"code": "CONTRACT_FIELD_INVALID", "field": ek, "detail": f"Key '{ek}' in result_extra.json violates expected schema type '{exp_t}'"})
+            continue
+        valid_overrides[ek] = ev
+    return valid_overrides, invalid_errors
+
+
 def build_result_and_audit(
     meta: Dict[str, Any],
     deck_state: Dict[str, Any],
@@ -894,14 +956,10 @@ def build_result_and_audit(
     if contract["status_key"] != "status":
         full_result["status"] = mapped_status
 
-    # Merge optional model-supplied custom contract fields (/app/work/plan/result_extra.json)
-    if work_dir is not None:
-        extra_path = work_dir / "plan" / "result_extra.json"
-        extra_data = lib.read_json(extra_path, None)
-        if isinstance(extra_data, dict):
-            for ek, ev in extra_data.items():
-                if ek not in ("case_id", "status", contract["status_key"]):
-                    full_result[ek] = ev
+    # Merge validated model-supplied custom contract fields (/app/work/plan/result_extra.json)
+    valid_extra, _ = _validate_and_load_result_extra(work_dir, contract)
+    for ek, ev in valid_extra.items():
+        full_result[ek] = ev
 
     # Inline any contract-named fields explicitly (supports JSON Schema, plain dict, and string-list contracts!)
     inline_set = set(contract.get("inline_fields") or []) | set(contract.get("required_fields") or [])
@@ -1151,7 +1209,14 @@ def main() -> None:
 
     checks = [c1, c2, c3, c4, c5, c6, c7]
 
-    # Collect all hard_fails, soft_warnings, and repair_targets (including build-time OVERFLOW & TITLE_TOO_LONG)
+    # Validate optional result_extra.json strictly (unknown keys, empty values, or schema type mismatches -> hard_fail!)
+    _, extra_errs = _validate_and_load_result_extra(work_dir, contract)
+    for ee in extra_errs:
+        c1["hard_fails"].append(ee)
+        c1["status"] = "fail"
+        c1.setdefault("repair_targets", []).append({"slide_no": 1, "code": "CONTRACT_FIELD_INVALID", "hint": ee["detail"]})
+
+    # Collect all hard_fails, soft_warnings, and repair_targets
     all_hard: List[Dict[str, Any]] = []
     all_soft: List[Dict[str, Any]] = []
     repair_targets: List[Dict[str, Any]] = []
@@ -1163,8 +1228,30 @@ def main() -> None:
             seen_rt.add(key)
             repair_targets.append({"slide_no": int(sno), "code": str(code), "hint": str(hint)})
 
+    # If real PDF rendering + fitz geometry inspection ran and found ZERO rendered overflow on a slide,
+    # trust real rendered PDF geometry over heuristic body overflow estimates (downgrade to soft_warning).
+    rendered_overflow_slides = {
+        int(rt.get("slide_no", 0))
+        for rt in (c5.get("repair_targets") or [])
+        if rt.get("code") == "OVERFLOW"
+    }
+    fitz_checked = rendered and c5.get("status") != "skipped" and not any(
+        w.get("code") == "FITZ_UNAVAILABLE" for w in (c5.get("soft_warnings") or [])
+    )
+
     for ov in layout_report.get("overflows") or []:
-        _add_rt(ov.get("slide_no", 1), ov.get("code", "OVERFLOW"), ov.get("hint", "Text overflows placeholder"))
+        sno_ov = int(ov.get("slide_no", 1))
+        elem_ov = ov.get("element", "")
+        if fitz_checked and elem_ov == "body" and sno_ov not in rendered_overflow_slides:
+            all_soft.append(
+                {
+                    "slide_index": sno_ov,
+                    "code": "HEURISTIC_OVERFLOW_RENDER_OK",
+                    "detail": f"Slide {sno_ov} heuristic body overflow cleared by real PDF render verification.",
+                }
+            )
+            continue
+        _add_rt(sno_ov, ov.get("code", "OVERFLOW"), ov.get("hint", "Text overflows placeholder"))
 
     for chk in checks:
         all_hard.extend(chk.get("hard_fails") or [])
@@ -1172,14 +1259,12 @@ def main() -> None:
         for rt in chk.get("repair_targets") or []:
             _add_rt(rt.get("slide_no", 1), rt.get("code", "REPAIR"), rt.get("hint", ""))
 
-    # Determine honest case_status and next action (NO premature 600s cutoff!):
-    # 'complete' requires: no hard_fail, no PLAN_PENDING, real render for THIS build, AND no hard OVERFLOW!
-    # Note: TITLE_TOO_LONG (title 20-25pt, still above 20pt hard floor and unclipped in PDF) surfaces in repair_targets
-    # so the agent can tighten the title, while hard OVERFLOW blocks 'complete'.
+    # Determine honest case_status and unambiguous next action (write_part2 | render | repair | done | final):
     has_hard_fail = len(all_hard) > 0
     has_hard_overflow = any(rt["code"] == "OVERFLOW" for rt in repair_targets)
     has_any_repair = len(repair_targets) > 0
     elapsed = lib.clock_elapsed(work_dir)
+    render_available = bool(env_info.get("render_available", True))
 
     if has_hard_fail or has_pending or (not rendered) or has_hard_overflow:
         case_status = "incomplete"
@@ -1190,8 +1275,11 @@ def main() -> None:
         next_action = "final"
     elif has_pending:
         next_action = "write_part2"
-    elif has_hard_fail or has_any_repair or (not rendered):
+    elif has_hard_fail or has_any_repair:
         next_action = "repair"
+    elif not rendered:
+        # Distinguish cleanly: if no targets to repair and only render is missing -> next="render" (or "final" if renderer missing!)
+        next_action = "render" if render_available else "final"
     else:
         next_action = "done"
 

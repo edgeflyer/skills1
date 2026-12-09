@@ -571,6 +571,96 @@ def _format_speaker_notes(notes_obj: Optional[Dict[str, Any]], spans_map: Dict[s
     return "\n".join(lines)
 
 
+def _deterministic_shorten_title(title: str, width_in: float, height_in: float, target_pt: float) -> Tuple[str, bool, float]:
+    """Deterministically shorten an overly long title at clause/word boundaries so it fits at >= target_pt.
+
+    Returns (final_title, was_shortened, cut_ratio).
+    """
+    orig = title.strip()
+    _, ov, _ = lib.fit_font_size([orig], width_in, height_in, template_pt=target_pt, min_pt=target_pt, is_bullet=False)
+    if not ov:
+        return orig, False, 0.0
+
+    # Try stripping trailing parenthetical or clause after colon/semicolon/comma/dash first
+    cleaned = re.sub(r"\s*[\(（][^)）]{6,}[\)）]\s*$", "", orig).strip()
+    if cleaned and cleaned != orig:
+        _, ov2, _ = lib.fit_font_size([cleaned], width_in, height_in, template_pt=target_pt, min_pt=target_pt, is_bullet=False)
+        if not ov2:
+            return cleaned, True, max(0.0, 1.0 - len(cleaned) / max(1, len(orig)))
+
+    # Binary search / progressive word or CJK-character truncation until it fits at target_pt
+    is_cjk = lib.contains_cjk(orig)
+    tokens = list(orig) if is_cjk else orig.split()
+    best = orig
+    for k in range(len(tokens) - 1, 2, -1):
+        cand = ("".join(tokens[:k]) if is_cjk else " ".join(tokens[:k])).rstrip(" ,;:，；：-–—") + "…"
+        _, ov_k, _ = lib.fit_font_size([cand], width_in, height_in, template_pt=target_pt, min_pt=target_pt, is_bullet=False)
+        if not ov_k:
+            best = cand
+            break
+    cut_ratio = max(0.0, 1.0 - (len(best) - 1) / max(1, len(orig)))
+    return best, (best != orig), cut_ratio
+
+
+def _insert_native_table_pptx(
+    slide: Any,
+    headers: List[str],
+    rows: List[List[str]],
+    box_l: float,
+    box_t: float,
+    box_w: float,
+    box_h: float,
+    latin_sub: Optional[str],
+    ea_font: Optional[str],
+) -> Dict[str, Any]:
+    """Render a native editable PowerPoint table inside the figure/table placeholder region."""
+    from pptx.dml.color import RGBColor
+    from pptx.util import Inches, Pt
+
+    max_rows = min(len(rows), 7)
+    max_cols = min(len(headers), 6)
+    use_headers = headers[:max_cols]
+    use_rows = [(r + [""] * max_cols)[:max_cols] for r in rows[:max_rows]]
+
+    total_r = 1 + len(use_rows)
+    total_c = max(1, len(use_headers))
+    tbl_h = min(box_h, max(1.2, total_r * 0.44))
+    tbl_top = box_t + max(0.0, (box_h - tbl_h) / 2.0)
+
+    shape = slide.shapes.add_table(total_r, total_c, Inches(box_l), Inches(tbl_top), Inches(box_w), Inches(tbl_h))
+    tbl = shape.table
+    font_pt = 11.5 if total_c <= 4 and total_r <= 5 else 10.5
+
+    all_grid = [use_headers] + use_rows
+    for r_i, row_vals in enumerate(all_grid):
+        for c_i, val in enumerate(row_vals):
+            cell = tbl.cell(r_i, c_i)
+            tf = cell.text_frame
+            tf.clear()
+            tf.word_wrap = True
+            lib.enforce_no_autofit(tf._txBody)
+            p = tf.paragraphs[0]
+            run = p.add_run()
+            run.text = str(val or "").strip()
+            run.font.size = Pt(font_pt)
+            if r_i == 0:
+                run.font.bold = True
+                cell.fill.solid()
+                cell.fill.fore_color.rgb = RGBColor(0xE8, 0xEE, 0xF7)
+            use_ea = ea_font if (ea_font and lib.contains_cjk(run.text)) else None
+            lib.set_run_fonts(run, latin_font=latin_sub, ea_font=use_ea)
+
+    return {
+        "left_in": round(box_l, 3),
+        "top_in": round(tbl_top, 3),
+        "width_in": round(box_w, 3),
+        "height_in": round(tbl_h, 3),
+        "native_table": True,
+        "rows": len(use_rows),
+        "cols": total_c,
+    }
+
+
 def _format_figure_caption_label(fig: Dict[str, Any], frec: Dict[str, Any]) -> str:
     panel = f"{fig['panel']}" if fig.get("panel") else ""
     prefix = "Table" if frec["kind"] == "table" else "Fig."
@@ -622,7 +712,9 @@ def _build_slide_content(
     latin_body_sub: Optional[str],
     ea_font: Optional[str],
     changes: List[str],
+    tables_map: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    tables_map = tables_map or {}
     from pptx.util import Inches, Pt
 
     sno = sl["slide_no"]
@@ -642,7 +734,7 @@ def _build_slide_content(
     ph_usage: List[Dict[str, Any]] = []
     added_footnote_box = False
 
-    # 1. Title placeholder (preserve commanding >=26pt title hierarchy on content slides)
+    # 1. Title placeholder: deterministically guarantee commanding >=26pt title hierarchy on content slides!
     title_text = sl["claim_title"]
     chosen_title_pt: Optional[float] = None
     if title_ph_info:
@@ -658,11 +750,29 @@ def _build_slide_content(
                 t_w,
                 t_h,
                 template_pt=title_tpl_cap,
-                min_pt=lib.FONT_MIN_PT["title"],
+                min_pt=title_hier_floor,
                 is_bullet=False,
             )
+            rendered_title = title_text
+            if t_ov and not is_cover:
+                # Deterministically shorten on word/clause boundary so rendered slide NEVER collapses below 26pt!
+                short_t, did_cut, cut_ratio = _deterministic_shorten_title(title_text, t_w, t_h, title_hier_floor)
+                if did_cut:
+                    rendered_title = short_t
+                    t_pt = title_hier_floor
+                    changes.append(f"Slide {sno}: shortened overly long title to fit at {title_hier_floor:.0f}pt ('{short_t}').")
+                # Only trigger blocking OVERFLOW if raw title severely exceeded capacity (cut > 30% or overflows even at 20pt)
+                _, hard_ov, hard_hint = lib.fit_font_size([title_text], t_w, t_h, template_pt=title_tpl_cap, min_pt=lib.FONT_MIN_PT["title"], is_bullet=False)
+                if hard_ov or cut_ratio > 0.30:
+                    overflows.append({"slide_no": sno, "element": "title", "code": "OVERFLOW", "hint": hard_hint or t_hint})
+            elif t_ov:
+                t_pt, t_ov2, t_hint2 = lib.fit_font_size([title_text], t_w, t_h, template_pt=title_tpl_cap, min_pt=lib.FONT_MIN_PT["title"], is_bullet=False)
+                if t_ov2:
+                    overflows.append({"slide_no": sno, "element": "title", "code": "OVERFLOW", "hint": t_hint2})
+
             chosen_title_pt = t_pt
-            _write_text_to_frame(t_ph.text_frame, [title_text], t_pt, latin_title_sub, ea_font, is_bullet=False)
+            sl["rendered_title"] = rendered_title
+            _write_text_to_frame(t_ph.text_frame, [rendered_title], t_pt, latin_title_sub, ea_font, is_bullet=False)
             ph_usage.append(
                 {
                     "idx": title_ph_info["idx"],
@@ -671,20 +781,10 @@ def _build_slide_content(
                     "font_pt": t_pt,
                     "template_default_pt": title_ph_info["default_font_pt"],
                     "no_autofit_written": True,
+                    "shortened": rendered_title != title_text,
                     "box_in": [title_ph_info["left_in"], title_ph_info["top_in"], t_w, t_h],
                 }
             )
-            if t_ov:
-                overflows.append({"slide_no": sno, "element": "title", "code": "OVERFLOW", "hint": t_hint})
-            elif not is_cover and t_pt < title_hier_floor:
-                overflows.append(
-                    {
-                        "slide_no": sno,
-                        "element": "title",
-                        "code": "TITLE_TOO_LONG",
-                        "hint": f"标题偏长（当前压至 {t_pt:.0f}pt < {title_hier_floor:.0f}pt 视觉层级下限），请精简至 12–18 字或 ≤10 英文词",
-                    }
-                )
 
     # 2. Subtitle for title/section slides
     if role in ("title", "section") and subtitle_ph_info:
@@ -737,6 +837,35 @@ def _build_slide_content(
         else:
             if body_phs_info:
                 text_ph_info = next((p for p in body_phs_info if p["type"] != "PICTURE"), body_phs_info[0])
+
+            if text_ph_info is not None and bullets:
+                b_ph = _get_placeholder_by_idx(slide, text_ph_info["idx"])
+            else:
+                b_ph = None
+
+            if text_ph_info is None and bullets:
+                # Extreme template fallback: layout has Title + Picture (or Title Only) with zero BODY/OBJECT placeholder
+                bw = round((slide_w - 1.2) * (0.48 if has_fig else 1.0), 3)
+                bh = round(slide_h - 2.3, 3)
+                body_tpl_cap = min(18.0, max(lib.FONT_MIN_PT["body"], (chosen_title_pt or 28.0) - 8.0))
+                b_pt, b_ov, b_hint = lib.fit_font_size(bullets, bw, bh, template_pt=body_tpl_cap, min_pt=lib.FONT_MIN_PT["body"], is_bullet=True)
+                fb_tb = slide.shapes.add_textbox(Inches(0.5), Inches(1.45), Inches(bw), Inches(bh))
+                _write_text_to_frame(fb_tb.text_frame, bullets, b_pt, latin_body_sub, ea_font, is_bullet=True)
+                changes.append(f"Slide {sno}: layout '{layout_info['name']}' lacks body placeholder; placed bullets in left textbox.")
+                ph_usage.append(
+                    {
+                        "idx": None,
+                        "role": "body",
+                        "type": "ADDED_BODY_TEXTBOX",
+                        "fallback_reason": "layout_lacks_body_placeholder",
+                        "font_pt": b_pt,
+                        "template_default_pt": body_tpl_cap,
+                        "no_autofit_written": True,
+                        "box_in": [0.5, 1.45, bw, bh],
+                    }
+                )
+                if b_ov:
+                    overflows.append({"slide_no": sno, "element": "body", "code": "OVERFLOW", "hint": b_hint})
 
         # Populate text placeholder
         if text_ph_info is not None and bullets:
@@ -794,36 +923,47 @@ def _build_slide_content(
                 if b_ov:
                     overflows.append({"slide_no": sno, "element": "body", "code": "OVERFLOW", "hint": b_hint})
 
-        # Insert cropped figure with on-slide provenance/type caption bar inside the figure box
-        if has_fig:
-            frec = figures_map[fig["id"]]
-            img_path = work_dir / frec["crop_path"]
-            if img_path.exists():
-                cap_h = 0.42
-                if fig_ph_info is not None:
-                    f_ph = _get_placeholder_by_idx(slide, fig_ph_info["idx"])
-                    box_l, box_t = fig_ph_info["left_in"], fig_ph_info["top_in"]
-                    box_w, box_h = fig_ph_info["width_in"] or 4.2, fig_ph_info["height_in"] or 4.0
-                    fig_placement = _insert_picture_fit(
-                        slide, img_path, box_l, box_t, box_w, max(1.0, box_h - cap_h), target_ph=f_ph
-                    )
-                    fig_placement["placeholder_idx"] = fig_ph_info["idx"]
-                elif text_ph_info is not None:
-                    orig_w = text_ph_info["width_in"] or (slide_w - 1.2)
-                    box_l, box_t = text_ph_info["left_in"] + orig_w * 0.51, text_ph_info["top_in"]
-                    box_w, box_h = orig_w * 0.49, text_ph_info["height_in"] or 4.0
-                    fig_placement = _insert_picture_fit(
-                        slide, img_path, box_l, box_t, box_w, max(1.0, box_h - cap_h), target_ph=None
-                    )
-                    fig_placement["placeholder_idx"] = None
-                else:
-                    box_l, box_t, box_w, box_h = slide_w * 0.5, 1.5, slide_w * 0.45, slide_h - 2.3
-                    fig_placement = _insert_picture_fit(
-                        slide, img_path, box_l, box_t, box_w, max(1.0, box_h - cap_h), target_ph=None
-                    )
-                    fig_placement["placeholder_idx"] = None
+        # Insert cropped figure OR native editable table (when figure.render=="native" or native_table provided)
+        native_tbl_data = sl.get("native_table")
+        if not native_tbl_data and has_fig and fig.get("render") == "native":
+            t_rec_nat = tables_map.get(fig["id"])
+            if t_rec_nat and t_rec_nat.get("headers") and t_rec_nat.get("rows"):
+                native_tbl_data = {"headers": t_rec_nat["headers"], "rows": t_rec_nat["rows"]}
 
-                # Render clean figure caption directly below the placed image inside the figure box
+        if has_fig or native_tbl_data:
+            frec = figures_map[fig["id"]] if has_fig else None
+            img_path = (work_dir / frec["crop_path"]) if frec else None
+            cap_h = 0.42
+            if fig_ph_info is not None:
+                f_ph = _get_placeholder_by_idx(slide, fig_ph_info["idx"])
+                box_l, box_t = fig_ph_info["left_in"], fig_ph_info["top_in"]
+                box_w, box_h = fig_ph_info["width_in"] or 4.2, fig_ph_info["height_in"] or 4.0
+            elif text_ph_info is not None:
+                f_ph = None
+                orig_w = text_ph_info["width_in"] or (slide_w - 1.2)
+                box_l, box_t = text_ph_info["left_in"] + orig_w * 0.51, text_ph_info["top_in"]
+                box_w, box_h = orig_w * 0.49, text_ph_info["height_in"] or 4.0
+            else:
+                f_ph = None
+                box_l, box_t, box_w, box_h = slide_w * 0.5, 1.5, slide_w * 0.45, slide_h - 2.3
+
+            if native_tbl_data and native_tbl_data.get("headers") and native_tbl_data.get("rows"):
+                if f_ph is not None:
+                    try:
+                        f_ph._element.getparent().remove(f_ph._element)
+                    except Exception:
+                        pass
+                fig_placement = _insert_native_table_pptx(
+                    slide, native_tbl_data["headers"], native_tbl_data["rows"], box_l, box_t, box_w, max(1.0, box_h - cap_h), latin_body_sub, ea_font
+                )
+                fig_placement["placeholder_idx"] = fig_ph_info["idx"] if fig_ph_info else None
+            elif img_path is not None and img_path.exists():
+                fig_placement = _insert_picture_fit(
+                    slide, img_path, box_l, box_t, box_w, max(1.0, box_h - cap_h), target_ph=f_ph
+                )
+                fig_placement["placeholder_idx"] = fig_ph_info["idx"] if fig_ph_info else None
+
+            if fig_placement is not None and frec is not None:
                 cap_label = _format_figure_caption_label(fig, frec)
                 cap_top = min(box_t + box_h - cap_h, fig_placement["top_in"] + fig_placement["height_in"] + 0.05)
                 cap_tb = slide.shapes.add_textbox(Inches(box_l), Inches(cap_top), Inches(box_w), Inches(cap_h))
@@ -977,7 +1117,7 @@ def _build_slide_spec_stdlib(
     picture_spec: Optional[Dict[str, Any]] = None
     fig_placement: Optional[Dict[str, Any]] = None
 
-    # 1. Title (same >=26pt visual hierarchy as python-pptx path)
+    # 1. Title (deterministically guarantee >=26pt visual hierarchy in stdlib path too!)
     title_text = sl["claim_title"]
     chosen_title_pt: Optional[float] = None
     if title_ph_info:
@@ -987,15 +1127,30 @@ def _build_slide_spec_stdlib(
         title_tpl_cap = float(title_ph_info["default_font_pt"]) if is_cover else min(float(title_ph_info["default_font_pt"]), 30.0)
         title_hier_floor = 26.0 if (not is_cover and t_h >= 0.85) else lib.FONT_MIN_PT["title"]
         t_pt, t_ov, t_hint = lib.fit_font_size(
-            [title_text], t_w, t_h, template_pt=title_tpl_cap, min_pt=lib.FONT_MIN_PT["title"], is_bullet=False
+            [title_text], t_w, t_h, template_pt=title_tpl_cap, min_pt=title_hier_floor, is_bullet=False
         )
+        rendered_title = title_text
+        if t_ov and not is_cover:
+            short_t, did_cut, cut_ratio = _deterministic_shorten_title(title_text, t_w, t_h, title_hier_floor)
+            if did_cut:
+                rendered_title = short_t
+                t_pt = title_hier_floor
+                changes.append(f"Slide {sno}: shortened overly long title to fit at {title_hier_floor:.0f}pt ('{short_t}').")
+            _, hard_ov, hard_hint = lib.fit_font_size([title_text], t_w, t_h, template_pt=title_tpl_cap, min_pt=lib.FONT_MIN_PT["title"], is_bullet=False)
+            if hard_ov or cut_ratio > 0.30:
+                overflows.append({"slide_no": sno, "element": "title", "code": "OVERFLOW", "hint": hard_hint or t_hint})
+        elif t_ov:
+            t_pt, t_ov2, t_hint2 = lib.fit_font_size([title_text], t_w, t_h, template_pt=title_tpl_cap, min_pt=lib.FONT_MIN_PT["title"], is_bullet=False)
+            if t_ov2:
+                overflows.append({"slide_no": sno, "element": "title", "code": "OVERFLOW", "hint": t_hint2})
         chosen_title_pt = t_pt
+        sl["rendered_title"] = rendered_title
         ph_specs.append(
             {
                 "name": title_ph_info.get("name", "Title"),
                 "type": title_ph_info["type"],
                 "idx": title_ph_info["idx"],
-                "paragraphs": [title_text],
+                "paragraphs": [rendered_title],
                 "font_pt": t_pt,
                 "latin_sub": latin_title_sub,
                 "ea_font": ea_font,
@@ -1010,20 +1165,10 @@ def _build_slide_spec_stdlib(
                 "font_pt": t_pt,
                 "template_default_pt": title_ph_info["default_font_pt"],
                 "no_autofit_written": True,
+                "shortened": rendered_title != title_text,
                 "box_in": [title_ph_info["left_in"], title_ph_info["top_in"], t_w, t_h],
             }
         )
-        if t_ov:
-            overflows.append({"slide_no": sno, "element": "title", "code": "OVERFLOW", "hint": t_hint})
-        elif not is_cover and t_pt < title_hier_floor:
-            overflows.append(
-                {
-                    "slide_no": sno,
-                    "element": "title",
-                    "code": "TITLE_TOO_LONG",
-                    "hint": f"标题偏长（当前压至 {t_pt:.0f}pt < {title_hier_floor:.0f}pt 视觉层级下限），请精简至 12–18 字或 ≤10 英文词",
-                }
-            )
 
     # 2. Subtitle
     if role in ("title", "section") and subtitle_ph_info:
@@ -1418,6 +1563,10 @@ def main() -> None:
     if not meta or not template_map:
         lib.emit_error("INPUT_UNREADABLE", "prepare.py artifacts missing; run prepare.py first.")
 
+    # Ensure clock.json exists if build.py is invoked standalone
+    if not (work_dir / "clock.json").exists():
+        import time as _t
+        lib.atomic_write_json(work_dir / "clock.json", {"start_epoch": _t.time()})
     spans_map = lib.load_spans(work_dir)
     tables_map = lib.read_json(work_dir / "tables.json", {})
     figures_list = lib.read_json(work_dir / "figures.json", [])
@@ -1546,6 +1695,7 @@ def main() -> None:
                 latin_body_sub=latin_body_sub,
                 ea_font=ea_font,
                 changes=changes,
+                tables_map=tables_map,
             )
             sl["final_bullets"] = rep["final_bullets"]
             slide_reports.append(rep)
@@ -1577,6 +1727,7 @@ def main() -> None:
                 latin_body_sub=latin_body_sub,
                 ea_font=ea_font,
                 changes=changes,
+                tables_map=tables_map,
             )
             sl["final_bullets"] = rep["final_bullets"]
             slide_reports.append(rep)
