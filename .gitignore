@@ -1,0 +1,11 @@
+.DS_Store
+.parser/
+bohrium/
+*/work/
+*/task/
+**/__pycache__/
+**/.venv/
+*.pyc
+*.pyo
+*.zip
+*.log

@@ -1,0 +1,65 @@
+{
+  "_example_notice": "EXAMPLE ONLY — Illustrative /app/output/result.json format with all span_id values expanded to {span_id, source_page, quote}. Not a formal case output.",
+  "case_id": "example-demo-case",
+  "status": "complete",
+  "status_detail": {
+    "case_status": "complete",
+    "parse_status": "ok",
+    "rendered": true,
+    "pending_slides": [],
+    "hard_fail_count": 0,
+    "soft_warning_count": 0,
+    "overflow_count": 0
+  },
+  "paper_file": "example_paper.pdf",
+  "total_slides": 6,
+  "sources": [
+    {
+      "span_id": "p1-s04",
+      "source_page": 1,
+      "quote": "At 128K context length, the KV cache accounts for over 72% of total inference memory."
+    },
+    {
+      "span_id": "p6-s04",
+      "source_page": 6,
+      "quote": "Under a 20% cache budget, our method retains 98% of full-cache accuracy across benchmarks."
+    },
+    {
+      "span_id": "p6-s05",
+      "source_page": 6,
+      "quote": "Our compressed decoding throughput reaches 41.0 tokens/s at 64K context."
+    },
+    {
+      "span_id": "p6-s06",
+      "source_page": 6,
+      "quote": "The full-cache baseline achieves 10.0 tokens/s under the same hardware setup."
+    }
+  ],
+  "changes": [
+    "Deleted 2 template sample slide(s) cleanly (sldId + rels).",
+    "Font substitution (minor/body): Calibri -> Carlito (metric_compatible=True)",
+    "Explicit East Asian CJK font set on CJK runs: Noto Sans CJK SC"
+  ],
+  "uncertainty": {
+    "extraction": [],
+    "figures": [],
+    "numbers": [],
+    "layout": [],
+    "content": []
+  },
+  "artifacts": {
+    "pptx": "presentation.pptx",
+    "pdf": "presentation.pdf",
+    "previews": [
+      "previews/slide_01.png",
+      "previews/slide_02.png",
+      "previews/slide_03.png",
+      "previews/slide_04.png",
+      "previews/slide_05.png",
+      "previews/slide_06.png"
+    ],
+    "evidence_map": "evidence_map.json",
+    "layout_report": "layout_report.json",
+    "verification": "verification.json"
+  }
+}

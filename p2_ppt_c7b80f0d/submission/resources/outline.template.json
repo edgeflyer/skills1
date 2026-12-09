@@ -1,0 +1,107 @@
+{
+  "_meta": {
+    "name": "academic_ppt_outline_template",
+    "version": "1.0.0",
+    "description": "Duration- and slide-count-aware role allocation template read by scripts/prepare.py to compute slide_slots.",
+    "core_required_roles": ["problem", "method", "result", "limitation", "conclusion"],
+    "auto_generated_roles": ["title", "references"],
+    "allowed_roles": [
+      "title",
+      "problem",
+      "method",
+      "result",
+      "limitation",
+      "conclusion",
+      "section",
+      "references",
+      "backup"
+    ]
+  },
+  "profiles": [
+    {
+      "id": "lightning_5min",
+      "label": "Lightning / Spotlight Talk (<= 6 min, 6-8 slides)",
+      "max_duration_min": 6,
+      "default_slides": 7,
+      "min_slides": 6,
+      "max_slides": 8,
+      "roles": ["title", "problem", "method", "result", "result", "limitation", "conclusion"]
+    },
+    {
+      "id": "conference_10min",
+      "label": "Standard Conference Talk (7-12 min, 9-12 slides)",
+      "max_duration_min": 12,
+      "default_slides": 10,
+      "min_slides": 9,
+      "max_slides": 12,
+      "roles": [
+        "title",
+        "problem",
+        "problem",
+        "method",
+        "method",
+        "result",
+        "result",
+        "limitation",
+        "conclusion",
+        "references"
+      ]
+    },
+    {
+      "id": "seminar_15min",
+      "label": "Oral / Group Seminar (13-20 min, 12-16 slides)",
+      "max_duration_min": 20,
+      "default_slides": 13,
+      "min_slides": 12,
+      "max_slides": 16,
+      "roles": [
+        "title",
+        "problem",
+        "problem",
+        "method",
+        "method",
+        "method",
+        "result",
+        "result",
+        "result",
+        "limitation",
+        "conclusion",
+        "references",
+        "backup"
+      ]
+    },
+    {
+      "id": "defense_30min",
+      "label": "Extended Seminar / Defense (> 20 min, 16-22 slides)",
+      "max_duration_min": 60,
+      "default_slides": 18,
+      "min_slides": 15,
+      "max_slides": 24,
+      "roles": [
+        "title",
+        "problem",
+        "problem",
+        "section",
+        "method",
+        "method",
+        "method",
+        "section",
+        "result",
+        "result",
+        "result",
+        "result",
+        "limitation",
+        "conclusion",
+        "references",
+        "backup",
+        "backup",
+        "backup"
+      ]
+    }
+  ],
+  "scaling_rules": {
+    "expand_order": ["result", "method", "problem", "backup", "references", "section"],
+    "shrink_order": ["backup", "section", "references", "problem", "method", "result"],
+    "never_drop": ["title", "problem", "method", "result", "limitation", "conclusion"]
+  }
+}

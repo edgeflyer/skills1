@@ -1,0 +1,56 @@
+{
+  "_meta": {
+    "name": "slide_evidence_map_template",
+    "version": "1.0.0",
+    "description": "Reusable per-slide evidence mapping schema. Every span_id in /app/output must be expanded into {span_id, source_page, quote}. Never use an ambiguous 'page' field."
+  },
+  "case_id": "<case_id>",
+  "paper_file": "<source_pdf_filename>",
+  "total_slides": 0,
+  "slides": [
+    {
+      "slide_index": 1,
+      "role": "title | problem | method | result | limitation | conclusion | section | references | backup",
+      "plan_status": "READY | AUTO_GENERATED | PLAN_PENDING",
+      "claim_title": "<one-sentence slide claim>",
+      "evidence": [
+        {
+          "span_id": "p1-s01",
+          "source_page": 1,
+          "quote": "<exact sentence from spans.jsonl>"
+        }
+      ],
+      "figure": {
+        "id": "F1",
+        "panel": null,
+        "source_page": 1,
+        "caption": "<caption text>",
+        "crop_confidence": "high | medium | low",
+        "crop_path": "figs/F1.png"
+      },
+      "numbers": [
+        {
+          "value": "98%",
+          "source_type": "span | table | derivation",
+          "span": {
+            "span_id": "p6-s04",
+            "source_page": 6,
+            "quote": "<exact sentence from spans.jsonl>"
+          },
+          "table_ref": null,
+          "derivation": null
+        }
+      ],
+      "backup_qa": [
+        {
+          "q": "<anticipated reviewer question>",
+          "evidence": {
+            "span_id": "p9-s02",
+            "source_page": 9,
+            "quote": "<exact sentence from spans.jsonl>"
+          }
+        }
+      ]
+    }
+  ]
+}

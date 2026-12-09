@@ -1,0 +1,124 @@
+{
+  "_example_notice": "EXAMPLE ONLY — Illustrative slide plan demonstrating storyline + part1/part2 schema. Not a formal case answer.",
+  "slides": [
+    {
+      "slide_no": 1,
+      "role": "title",
+      "layout": "auto",
+      "claim_title": "Budgeted KV-Cache Compression for Long-Context Reasoning"
+    },
+    {
+      "slide_no": 2,
+      "role": "problem",
+      "layout": "auto",
+      "claim_title": "长上下文推理的显存瓶颈主要来自 KV 缓存线性膨胀",
+      "bullets": [
+        "128K 上下文下 KV 缓存占推理显存超过 72%",
+        "现有均匀丢弃策略在多跳检索任务上精度骤降"
+      ],
+      "evidence": ["p1-s04", "p2-s02"],
+      "numbers": [
+        {"value": "72%", "span_id": "p1-s04"}
+      ],
+      "notes": {
+        "transition": "先交代为什么长文本推理部署受限于显存而不是算力。",
+        "emphasis": "提醒听众注意：瓶颈随序列长度线性增长，而传统剪枝会破坏跨段落依赖。",
+        "conditions_and_limits": "该比例在 batch size=1、FP16 权重设置下测得。",
+        "backup_qa": [
+          {"q": "增大 batch size 时显存占比是否进一步上升？", "span_id": "p2-s05"}
+        ]
+      }
+    },
+    {
+      "slide_no": 3,
+      "role": "method",
+      "layout": "auto",
+      "claim_title": "两阶段注意力熵引导预算分配保留关键桥接 token",
+      "bullets": [
+        "按层注意力熵动态划分头部缓存配额",
+        "窗口滑移时保留高跨度注意力的桥接键值对"
+      ],
+      "figure": {"id": "F1"},
+      "evidence": ["p3-s06", "p4-s03"],
+      "notes": {
+        "transition": "针对上述均匀丢弃缺陷，下面介绍本文的自适应分配机制。",
+        "emphasis": "结合右图流程说明两阶段如何避免逐层手调超参。",
+        "conditions_and_limits": "额外统计开销集中在 prefill 阶段。",
+        "backup_qa": [
+          {"q": "熵估计是否需要额外训练参数？", "span_id": "p4-s08"}
+        ]
+      }
+    },
+    {
+      "slide_no": 4,
+      "role": "result",
+      "layout": "auto",
+      "claim_title": "在 20% 缓存预算下仍保持全缓存 98% 的精度并加速 4.1×",
+      "bullets": [
+        "LongBench 平均得分 98.1，接近全缓存基线",
+        "解码吞吐较全缓存提升 4.1×，显存占用大幅下降"
+      ],
+      "figure": {"id": "F3", "panel": "b"},
+      "evidence": ["p6-s04", "p6-s05", "p6-s06"],
+      "numbers": [
+        {"value": "98%", "span_id": "p6-s04"},
+        {"value": "98.1", "table": "T2", "row": 3, "col": "Acc"},
+        {
+          "value": "4.1×",
+          "derivation": {
+            "op": "ratio",
+            "inputs": [
+              {"span_id": "p6-s05", "value": "41.0"},
+              {"span_id": "p6-s06", "value": "10.0"}
+            ]
+          }
+        }
+      ],
+      "notes": {
+        "transition": "来看在公开长文本基准上的实测收益。",
+        "emphasis": "4.1 倍吞吐来自解码速度从 10.0 提升至 41.0 token/s，而非牺牲核心准确率。",
+        "conditions_and_limits": "加速比基于单卡 80GB GPU 64K 序列测得，短序列收益较小。",
+        "backup_qa": [
+          {"q": "更低预算（如 10%）下性能如何退化？", "span_id": "p7-s02"}
+        ]
+      }
+    },
+    {
+      "slide_no": 5,
+      "role": "limitation",
+      "layout": "auto",
+      "claim_title": "极端随机检索与多轮动态改写场景下存在精度回落",
+      "bullets": [
+        "当关键事实仅在末轮被首次查询时，早期熵信号可能低估其重要性",
+        "当前评估覆盖 7B–70B 开源模型，尚未验证超稀疏 MoE 架构"
+      ],
+      "evidence": ["p8-s03", "p8-s05"],
+      "notes": {
+        "transition": "客观说明方法失效边界与后续改进空间。",
+        "emphasis": "指出低频突发检索是所有在线驱逐策略的共同难点。",
+        "conditions_and_limits": "结论限于论文实测模型规模与任务集。",
+        "backup_qa": []
+      }
+    },
+    {
+      "slide_no": 6,
+      "role": "conclusion",
+      "layout": "auto",
+      "claim_title": "无训练熵引导缓存压缩为长上下文推理提供高性价比折中",
+      "bullets": [
+        "以 20% 缓存实现接近无损的精度与 4.1× 吞吐提升",
+        "无需微调即可直接部署到现有 Transformer 推理引擎"
+      ],
+      "evidence": ["p9-s01", "p9-s03"],
+      "numbers": [
+        {"value": "20%", "span_id": "p9-s01"}
+      ],
+      "notes": {
+        "transition": "用两句话收束全文贡献与落地价值。",
+        "emphasis": "呼应开篇显存问题，强调即插即用的工程优势。",
+        "conditions_and_limits": "建议生产部署结合具体上下文分布校准预算下限。",
+        "backup_qa": []
+      }
+    }
+  ]
+}
