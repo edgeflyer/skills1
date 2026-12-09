@@ -461,13 +461,38 @@ def _ocr_page_fitz(page: Any, tesseract_bin: str, work_dir: Path, page_no: int) 
 # ---------------------------------------------------------------------------
 
 _FIG_CAP_RE = re.compile(
-    r"^\s*(?:Figure|Fig\.?|图)\s*(\d+[a-zA-Z]?)\s*(?:[:.：\-–—]|\s+)(.+)$",
+    r"^\s*(?:Supplementary\s+Figure|Supp\.?\s*Fig\.?|Figure|Fig\.?|附图|图)\s*([A-Za-z]?\d+[a-zA-Z]?)\s*(?:[:.：\-–—]|\s+)(.+)$",
     re.IGNORECASE | re.DOTALL,
 )
 _TAB_CAP_RE = re.compile(
-    r"^\s*(?:Table|Tab\.?|表)\s*(\d+[a-zA-Z]?)\s*(?:[:.：\-–—]|\s+)(.+)$",
+    r"^\s*(?:Supplementary\s+Table|Supp\.?\s*Tab\.?|Table|Tab\.?|附表|表)\s*([A-Za-z]?\d+[a-zA-Z]?)\s*(?:[:.：\-–—]|\s+)(.+)$",
     re.IGNORECASE | re.DOTALL,
 )
+
+
+def _classify_visual_kind(kind: str, caption: str) -> str:
+    if kind == "table":
+        return "table"
+    if kind == "unnumbered_figure":
+        return "unnumbered_graphic"
+    low = (caption or "").lower()
+    exp_cues = (
+        "accuracy", "throughput", "latency", "ablation", "scaling", "curve", "comparison",
+        "benchmark", "eval", "performance", "loss", "error", "f1", "auc", "dice", "speedup",
+        "memory", "result", "precision", "recall", "精度", "对比", "消融", "曲线", "延迟", "吞吐", "性能", "结果",
+    )
+    sch_cues = (
+        "overview", "architecture", "framework", "pipeline", "workflow", "schematic",
+        "illustration", "diagram", "concept", "design", "mechanism", "structure",
+        "架构", "框架", "流程", "示意", "原理", "结构", "总体",
+    )
+    exp_score = sum(1 for k in exp_cues if k in low)
+    sch_score = sum(1 for k in sch_cues if k in low)
+    if sch_score > exp_score:
+        return "schematic_or_architecture"
+    if exp_score > 0:
+        return "experimental_chart"
+    return "figure_check_caption"
 
 
 def _extract_panels(caption: str) -> List[str]:
@@ -773,6 +798,7 @@ def extract_figures_and_tables(
                     {
                         "id": obj_id,
                         "kind": "figure",
+                        "visual_kind": _classify_visual_kind("figure", cap),
                         "number": num,
                         "source_page": page_no,
                         "caption": cap[:320],
@@ -854,6 +880,7 @@ def extract_figures_and_tables(
                     {
                         "id": obj_id,
                         "kind": "table",
+                        "visual_kind": "table",
                         "number": num,
                         "source_page": page_no,
                         "caption": cap[:320],
@@ -883,6 +910,7 @@ def extract_figures_and_tables(
                 {
                     "id": uid,
                     "kind": "unnumbered_figure",
+                    "visual_kind": "unnumbered_graphic",
                     "number": str(u_idx),
                     "source_page": page_no,
                     "caption": f"Unnumbered graphic on page {page_no}",
@@ -1026,7 +1054,10 @@ def build_budgeted_brief_and_evidence(
     starting_deck_map: Optional[Dict[str, Any]],
     env_info: Dict[str, Any],
     parse_warnings: List[str],
-    budget_bytes: int = 35 * 1024,
+    budget_bytes: int = 48 * 1024,
+    task_md_text: str = "",
+    case_json_raw: Optional[Dict[str, Any]] = None,
+    supplementary_summary: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
     """Construct brief.json + evidence_pack.json strictly <= 35 KB combined.
 
@@ -1106,8 +1137,9 @@ def build_budgeted_brief_and_evidence(
             {
                 "id": f["id"],
                 "kind": f["kind"],
+                "visual_kind": f.get("visual_kind", "figure_check_caption"),
                 "source_page": f["source_page"],
-                "caption": f["caption"][:220],
+                "caption": f["caption"][:240],
                 "caption_span_id": f.get("caption_span_id"),
                 "panels": f.get("panels") or [],
                 "crop_path": f["crop_path"],
@@ -1142,14 +1174,27 @@ def build_budgeted_brief_and_evidence(
             "starting_deck_file": starting_deck_map["starting_deck_file"],
             "slide_count": starting_deck_map["slide_count"],
             "slides": [
-                {"slide_index": s["slide_index"], "layout": s["layout_name"], "title": s["title"]}
+                {
+                    "slide_index": s["slide_index"],
+                    "layout": s["layout_name"],
+                    "title": s["title"],
+                    "body_texts": [
+                        el.get("text_preview", "")
+                        for el in (s.get("elements") or [])
+                        if el.get("text_preview") and el.get("placeholder_type") not in ("TITLE", "CENTER_TITLE")
+                    ][:5],
+                    "notes_preview": s.get("notes_preview", ""),
+                }
                 for s in starting_deck_map["slides"]
             ],
         }
 
     brief: Dict[str, Any] = {
         "case_id": case_id,
+        "task_md_excerpt": (task_md_text or "")[:4500],
+        "case_json": case_json_raw or {},
         "paper": paper_meta,
+        "supplementary_files": supplementary_summary or [],
         "constraints": constraints,
         "output_contract": {
             "pptx_filename": contract["pptx_filename"],
@@ -1598,6 +1643,44 @@ def main() -> None:
                 paper_title = sp["text"]
                 break
 
+    # Index any supplementary text/data files under input_dir (other than case.json/task.md/primary paper)
+    supplementary_summary: List[Dict[str, Any]] = []
+    sup_idx = 0
+    for rel_f in inputs.get("all_input_files") or []:
+        fp = input_dir / rel_f
+        if fp in (paper_pdf, paper_fallback, case_path, task_path):
+            continue
+        if fp.suffix.lower() in (".md", ".txt", ".csv", ".tsv", ".json", ".tex") and fp.stat().st_size <= 512 * 1024:
+            sup_idx += 1
+            try:
+                raw_sup = fp.read_text(encoding="utf-8", errors="replace")
+                sup_sents = lib.segment_sentences(raw_sup)[:60]
+                sup_sids: List[str] = []
+                for s_i, st in enumerate(sup_sents, start=1):
+                    sid = f"sup{sup_idx}-s{s_i:02d}"
+                    spans.append(
+                        {
+                            "span_id": sid,
+                            "source_page": 0,
+                            "source_file": rel_f,
+                            "text": st,
+                            "section": f"Supplementary: {rel_f}",
+                            "bucket": "results",
+                            "ocr": False,
+                        }
+                    )
+                    sup_sids.append(sid)
+                supplementary_summary.append(
+                    {
+                        "file": rel_f,
+                        "span_prefix": f"sup{sup_idx}",
+                        "span_count": len(sup_sids),
+                        "preview": raw_sup[:500],
+                    }
+                )
+            except Exception:
+                pass
+
     # Detect sections & attach figure citations
     sections, spans = detect_sections_and_tag_spans(spans)
     _attach_figure_citations(figures_list, tables_map, spans)
@@ -1685,7 +1768,10 @@ def main() -> None:
         starting_deck_map=starting_deck_map,
         env_info=env_info,
         parse_warnings=parse_warnings,
-        budget_bytes=35 * 1024,
+        budget_bytes=48 * 1024,
+        task_md_text=task_text,
+        case_json_raw=case_data,
+        supplementary_summary=supplementary_summary,
     )
 
     lib.atomic_write_json(work_dir / "brief.json", brief, indent=None)

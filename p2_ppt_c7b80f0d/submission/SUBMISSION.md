@@ -15,19 +15,19 @@
 本作品以「**机械活全交给确定性脚本、模型只做高价值学术判断**」为核心原则，围绕三个低耦合命令构建极简工作流：
 
 1. `scripts/prepare.py`（准备与证据打包）：
-   - 探测环境（含可选 `environment/resources.yaml`、系统字体与可选 OCR），支持 JSON Schema、普通字典（`字段名 → 说明`）与字符串列表三类 `output_contract` 写法，立即在 `/app/output/result.json` 写入诚实 `incomplete` 骨架；
-   - `fitz` 双栏阅读顺序提取（失败回退 `pdftotext`），保护缩写与小数点后逐句编号 `pX-sYY` 写入 `spans.jsonl` 与 `pages/page_XX.txt`；扫描低文本页支持限时 OCR 或诚实标 `partial`，加密 PDF 先试空密码失败返回 `PDF_ENCRYPTED` 与 `blocked`；
-   - 智能定位中英文图注/表注，结合图像块、矢量绘图、正文与相邻图表边界屏障（保留坐标轴标签）分高/中/低置信度直接用 `fitz` 裁剪至 `figs/`（零 `Pillow` 依赖），并提取结构化表格至 `tables.json`；
-   - 沿 `slide → layout → master → theme` 解析 `.pptx`/`.potx` 模板（兼容 UTF-8/UTF-16 `[Content_Types].xml`），严格区分模板与起始 deck（不被题面通用“edit/adapt”误判），读取 `resources/outline.template.json` 生成建议 `slide_slots`，并按「相关工作 → 背景 → 方法细节 → 讨论」优先级硬性裁剪产出合计 ≤35 KB 的 `brief.json` + `evidence_pack.json`。
+   - 探测环境（含可选 `environment/resources.yaml`、系统字体与可选 OCR），支持 JSON Schema、普通字典（保留含 `pptx_filename` 在内的全部契约键）与字符串列表三类 `output_contract` 写法，立即在 `/app/output/result.json` 写入诚实 `incomplete` 骨架；
+   - `fitz` 双栏阅读顺序提取（失败回退 `pdftotext`），保护缩写与小数点后逐句编号 `pX-sYY` 写入 `spans.jsonl` 与 `pages/page_XX.txt`；索引 `/input` 全部补充材料，并在 `brief.json` 中完整透传 `task.md`、`case.json` 与起始 deck 全页正文/备注；
+   - 智能定位中英文及附表/附图图注（含 `Figure S1` / `Table A1`），自动标注 `visual_kind`（`schematic_or_architecture` / `experimental_chart` / `table`），结合图像块、矢量绘图、正文与相邻图表边界屏障（保留坐标轴标签）直接用 `fitz` 裁剪至 `figs/`（零 `Pillow` 依赖），并提取结构化表格至 `tables.json`；
+   - 沿 `slide → layout → master → theme` 解析 `.pptx`/`.potx` 模板（兼容 UTF-8/UTF-16），严格区分模板与起始 deck，读取 `resources/outline.template.json` 生成建议 `slide_slots`，按优先级裁剪产出预算可控的 `brief.json` + `evidence_pack.json`。
 2. `scripts/build.py`（前置校验与母版构建）：
-   - 合并 `storyline.json`（强制 `slide_no` 唯一且连续 `1..N`）+ `part1.json` + `part2.json`（同号覆盖，未填详页标 `PLAN_PENDING`），前置校验 schema、页数约束、`span_id`、图文件存在性与版式存在性；
-   - 优先使用 `python-pptx`，若运行时未预装则自动平滑降级到**纯 Python 标准库（`zipfile` + `xml.etree.ElementTree`）OOXML 后端**，且全程零 `Pillow` 依赖；
-   - 按 OPC 可达性彻底清除模板示例页与孤立媒体，按真实占位符 `idx` 填充内容并保持母版位置与主题色继承，在幻灯片级 `<a:bodyPr>` 按 ECMA-376 顺序显式写入 `<a:noAutofit/>` 覆盖母版 `normAutofit`，执行字号下限（标题 20pt / 正文 12pt / 脚注 10pt）、缺失西文字体度量替换与显式 CJK `<a:ea>` 字体设置、等比插图与四字段讲稿写入（备答附证据简答）；起始 deck 模式在双后端均真正原地保留既有非占位符形状并按实际保存后的 PPTX 生成 `before_after_diff.json`；
+   - 合并 `storyline.json`（强制 `slide_no` 唯一且连续 `1..N`）+ `part1.json` + `part2.json`，前置校验 schema、页数约束、`span_id`、图文件存在性与版式存在性（兼容 `Fig. 3`/`Table 2` 规范化）；
+   - 优先使用 `python-pptx`，缺失时自动平滑降级到**纯 Python 标准库（`zipfile` + `xml.etree.ElementTree`）OOXML 后端**，且全程零 `Pillow` 依赖；
+   - 按 OPC 可达性彻底清除模板示例页与孤立媒体，按真实占位符 `idx` 填充内容（含主动实例化模板母版真实 `FOOTER` 与 `SLIDE_NUMBER` 占位符，仅当版式确实无页脚位时才回退并记 `fallback_reason`）；在幻灯片级 `<a:bodyPr>` 按 ECMA-376 顺序显式写入 `<a:noAutofit/>` 覆盖母版 `normAutofit`；强制清晰视觉层级（内容页标题 ≥26–30pt、正文 ≤18pt 且与标题差 ≥8pt，过长标题触发 `TITLE_TOO_LONG` 精简修复）；等比插图并在图下方展示带 `[Schematic]`/`[Data]` 标注与页码的页内图注条；起始 deck 模式双后端均真正原地保留既有非占位符形状并按实际保存后的 PPTX 生成 `before_after_diff.json`；
    - 输出 `/app/output/evidence_map.json` 时将全部 `span_id`（含 `backup_qa`）展开为 `{span_id, source_page, quote}`，严格区分 `source_page` 与 `slide_index`，并清理旧渲染残留生成新 `build_id`。
 3. `scripts/finish.py`（真实渲染与 7 项结构化核验）：
-   - 使用隔离配置目录调用 `soffice` 导 PDF 与 `pdftoppm` 按 150 dpi 导 `previews/slide_XX.png`（超时受剩余总预算约束）；支持 `--no-render`（阶段初检，永不误报 `complete`）与 `--final`（任意阶段及 `elapsed > 600s` 兜底落盘）；
-   - 执行 7 项检查写入 `verification.json`：契约全部必填字段存在非空与 PPTX 完整性、内容页证据覆盖、严格符号与单位感知的两层数字核对（屏蔽 `Table 2`/`Fig. 3` 结构号误命中，拒绝 `98 ms` 匹配 `98 s`、`98%` 匹配 `98 ms`、`5` 匹配 `-5` 及错误比值量纲，支持 5 类派生复算与表格单元查值）、图表编号与实际插图落地一致性、渲染核验（页数/空白页/`pdftotext` 标题与正文/`fitz` 实测标题+正文+脚注字号与越界/`pdffonts` 嵌入状态）、讲稿重合度（中 4-gram / 英 3-gram ≤0.35）、主线 5 角色与双语语速估算；
-   - 仅当无 `hard_fail`、无 `PLAN_PENDING`、无阻断 `OVERFLOW` 且本轮真实渲染通过时才判 `complete`；统一契约序列化器绝不将非完成状态误映射为 `complete`，契约禁额外字段时诊断详情写入 `audit.json`。
+   - 使用隔离配置目录调用 `soffice` 导 PDF（120s 防挂死超时）与 `pdftoppm` 按 150 dpi 导 `previews/slide_XX.png`（60s 超时）；严格按磁盘实际 `glob` 结果生成预览清单（缺页记 `hard_fail` 并点名缺页号）；不人为设 600s 提前截断，支持 `--no-render` 初检与 `--final` 异常兜底；
+   - 执行 7 项检查写入 `verification.json`：全契约必填键存在非空（支持 `/app/work/plan/result_extra.json` 扩展自定义契约字段）与 PPTX 完整性、内容页证据覆盖、严格符号与单位感知的两层数字核对（屏蔽 `Table 2`/`Fig. 3` 结构号误命中，拒绝 `98 ms` 匹配 `98 s`、`5` 匹配 `-5` 及错误比值量纲，支持 5 类派生复算与表格单元查值）、图表编号与实际插图落地一致性、渲染核验、讲稿重合度（≤0.35）、主线角色与双语语速估算；
+   - 仅当无 `hard_fail`、无 `PLAN_PENDING`、无阻断 `OVERFLOW` 且本轮真实渲染通过时才判 `complete`；统一契约序列化器绝不将非完成状态误映射为 `complete`。
 
 ## 好效果（仅基于本地实测事实）
 

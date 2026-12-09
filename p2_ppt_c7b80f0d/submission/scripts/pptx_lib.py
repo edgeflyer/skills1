@@ -941,6 +941,73 @@ def atomic_save_pptx(prs: Any, target: Path) -> None:
     atomic_write_bytes(target, buf.getvalue())
 
 
+def instantiate_footer_or_sldnum_placeholder(
+    slide: Any,
+    ph_type: str,
+    ph_idx: int,
+    name: str,
+    text: str,
+    font_pt: float,
+    latin_sub: Optional[str],
+    ea_font: Optional[str],
+) -> bool:
+    """Instantiate a REAL slide placeholder (<p:ph type="ftr"|"sldNum" idx="..."/>) with empty <p:spPr/>
+    on a python-pptx slide so PowerPoint/LibreOffice inherit position, alignment, and theme color
+    directly from the slideLayout / slideMaster (no fake ADDED_FOOTNOTE_TEXTBOX!)."""
+    try:
+        from lxml import etree
+
+        ooxml_type = _PH_TYPE_TO_OOXML.get(ph_type)
+        if not ooxml_type:
+            return False
+        sp_tree = slide.shapes._spTree
+        max_id = 10
+        for el in sp_tree.iter():
+            if el.tag.endswith("cNvPr") and (el.get("id") or "").isdigit():
+                max_id = max(max_id, int(el.get("id")))
+
+        qp = lambda t: f"{{{P_NS}}}{t}"
+        qa = lambda t: f"{{{A_NS}}}{t}"
+
+        sp = etree.Element(qp("sp"))
+        nv = etree.SubElement(sp, qp("nvSpPr"))
+        etree.SubElement(nv, qp("cNvPr"), {"id": str(max_id + 1), "name": name})
+        cnv_sp = etree.SubElement(nv, qp("cNvSpPr"))
+        etree.SubElement(cnv_sp, qa("spLocks"), {"noGrp": "1"})
+        nv_pr = etree.SubElement(nv, qp("nvPr"))
+        etree.SubElement(nv_pr, qp("ph"), {"type": ooxml_type, "idx": str(ph_idx)})
+        # Empty <p:spPr/> ensures 100% real master/layout position & style inheritance!
+        etree.SubElement(sp, qp("spPr"))
+
+        tx_body = etree.SubElement(sp, qp("txBody"))
+        body_pr = etree.SubElement(tx_body, qa("bodyPr"), {"wrap": "square"})
+        etree.SubElement(body_pr, qa("noAutofit"))
+        etree.SubElement(tx_body, qa("lstStyle"))
+
+        p_el = etree.SubElement(tx_body, qa("p"))
+        r_el = etree.SubElement(p_el, qa("r"))
+        r_pr = etree.SubElement(
+            r_el,
+            qa("rPr"),
+            {
+                "lang": "zh-CN" if contains_cjk(text) else "en-US",
+                "sz": str(int(round(font_pt * 100))),
+                "dirty": "0",
+            },
+        )
+        if latin_sub:
+            etree.SubElement(r_pr, qa("latin"), {"typeface": latin_sub})
+        if ea_font and contains_cjk(text):
+            etree.SubElement(r_pr, qa("ea"), {"typeface": ea_font})
+        t_el = etree.SubElement(r_el, qa("t"))
+        t_el.text = text
+
+        sp_tree.append(sp)
+        return True
+    except Exception:
+        return False
+
+
 def enforce_no_autofit(tx_body: Any) -> None:
     """Set <a:noAutofit/> inside slide-level <a:bodyPr> in strict ECMA-376 order.
 
@@ -1336,17 +1403,7 @@ def fit_font_size(
 
 
 _CONTRACT_META_KEYS = {
-    "pptx",
-    "pptx_file",
-    "pptx_filename",
-    "deck",
-    "deck_file",
-    "slides_pptx",
-    "pdf",
-    "pdf_file",
-    "pdf_filename",
-    "files",
-    "artifacts",
+    # Pure JSON-Schema / wrapper metadata keys ONLY (NEVER skip deliverable keys like pptx_filename, files, artifacts!)
     "result_json",
     "result_schema",
     "result",
@@ -1497,13 +1554,19 @@ def parse_output_contract(case_data: Dict[str, Any], task_text: str) -> Dict[str
         if isinstance(raw_contract.get("inline_fields"), list):
             inline_fields.extend(str(x) for x in raw_contract["inline_fields"])
 
-    # Handle plain dict style: {"editable_presentation": "可编辑演示文件：...", "slide_evidence_map": "...", ...}
-    if isinstance(raw_orig, dict):
+    # Handle plain dict style: {"pptx_filename": "...", "editable_presentation": "...", "slide_evidence_map": "...", ...}
+    # Only promote plain-dict keys when the contract did NOT already declare an explicit schema (required_fields/properties/forbid_extra_fields)!
+    has_explicit_schema = bool(
+        required_fields
+        or allowed_properties
+        or forbid_extra
+        or (isinstance(raw_orig, dict) and any(k in raw_orig for k in ("result_json", "result_schema", "required_fields", "required", "fields", "properties")))
+    )
+    if isinstance(raw_orig, dict) and not has_explicit_schema:
         for k, v in raw_orig.items():
             ks = str(k).strip()
             if not ks or ks in _CONTRACT_META_KEYS:
                 continue
-            # If value is a .pptx/.pdf filename under a non-meta key, still record as required field AND detect pptx filename
             if isinstance(v, str):
                 if v.lower().endswith(".pptx") and pptx_name == "presentation.pptx":
                     pptx_name = Path(v).name
@@ -2720,6 +2783,20 @@ def build_pptx_stdlib(
                 slide_rels.append((img_rid, RELTYPE_IMAGE, f"../media/{media_name}"))
                 sp_tree.append(_make_stdlib_pic(shape_id=shape_id, name=f"Figure {pic['fig_id']}", rel_id=img_rid, box_in=pic["box_in"]))
                 shape_id += 1
+                if pic.get("caption_box"):
+                    cb = pic["caption_box"]
+                    sp_tree.append(
+                        _make_stdlib_textbox_sp(
+                            shape_id=shape_id,
+                            name=f"Figure Caption {pic['fig_id']}",
+                            box_in=cb["box_in"],
+                            text=cb["text"],
+                            font_pt=cb["font_pt"],
+                            latin_sub=cb["latin_sub"],
+                            ea_font=cb["ea_font"],
+                        )
+                    )
+                    shape_id += 1
 
         if spec.get("notes_text"):
             npart = f"ppt/notesSlides/notesSlide{k}.xml"

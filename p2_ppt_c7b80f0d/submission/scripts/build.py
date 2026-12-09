@@ -217,7 +217,7 @@ def merge_and_validate_plans(
             if not isinstance(sid, str) or sid not in spans_map:
                 lib.emit_error("SPAN_NOT_FOUND", f"span_id '{sid}' not found in spans.jsonl", path=f"slides[{i}].evidence[{ei}]")
 
-        # Figure validation (must exist in figures.json AND cropped PNG file must exist on disk)
+        # Figure validation with forgiving ID normalization (e.g. "Fig. 3b" / "Figure 3" -> "F3" + panel "b", "Table 2" -> "T2")
         fig = sl.get("figure")
         if fig is not None:
             if isinstance(fig, str):
@@ -225,14 +225,30 @@ def merge_and_validate_plans(
                 sl["figure"] = fig
             if not isinstance(fig, dict) or not fig.get("id"):
                 lib.emit_error("PLAN_SCHEMA", "figure must be an object with 'id'", path=f"slides[{i}].figure")
-            fid = str(fig["id"]).strip()
+            raw_fid = str(fig["id"]).strip()
+            fid = raw_fid
             if fid not in figures_map:
-                lib.emit_error("FIG_NOT_FOUND", f"Figure/Table '{fid}' not found in extracted figures", path=f"slides[{i}].figure.id")
+                m_f = re.match(r"^(?:Figure|Fig\.?|图|F)\s*([A-Za-z]?\d+)([a-z])?$", raw_fid, re.IGNORECASE)
+                m_t = re.match(r"^(?:Table|Tab\.?|表|T)\s*([A-Za-z]?\d+)([a-z])?$", raw_fid, re.IGNORECASE)
+                if m_f:
+                    cand = f"F{m_f.group(1)}"
+                    if cand in figures_map:
+                        fid = cand
+                        fig["id"] = cand
+                        if m_f.group(2) and not fig.get("panel"):
+                            fig["panel"] = m_f.group(2)
+                elif m_t:
+                    cand = f"T{m_t.group(1)}"
+                    if cand in figures_map:
+                        fid = cand
+                        fig["id"] = cand
+            if fid not in figures_map:
+                lib.emit_error("FIG_NOT_FOUND", f"Figure/Table '{raw_fid}' not found in extracted figures (available: {sorted(figures_map.keys())})", path=f"slides[{i}].figure.id")
             crop_p = work_dir / str(figures_map[fid].get("crop_path") or "")
             if not crop_p.exists() or not crop_p.is_file():
                 lib.emit_error("FIG_NOT_FOUND", f"Cropped image for '{fid}' missing on disk: {crop_p.name}", path=f"slides[{i}].figure.id")
 
-        # Numbers validation (strict types, mutually exclusive source, span_id existence)
+        # Numbers validation (strict types; allow >=1 source so model supplying both span_id and table never crashes)
         nums = sl.get("numbers") or []
         if not isinstance(nums, list):
             lib.emit_error("PLAN_SCHEMA", "numbers must be a list", path=f"slides[{i}].numbers")
@@ -240,10 +256,10 @@ def merge_and_validate_plans(
             if not isinstance(nobj, dict) or "value" not in nobj:
                 lib.emit_error("PLAN_SCHEMA", "Each numbers entry must be an object with 'value'", path=f"slides[{i}].numbers[{ni}]")
             src_kinds = sum(1 for k in ("span_id", "table", "derivation") if nobj.get(k) is not None)
-            if src_kinds != 1:
+            if src_kinds < 1:
                 lib.emit_error(
                     "PLAN_SCHEMA",
-                    "Each numbers entry must specify exactly one of span_id, table, or derivation",
+                    "Each numbers entry must specify at least one of span_id, table, or derivation",
                     path=f"slides[{i}].numbers[{ni}]",
                 )
             if nobj.get("span_id") is not None:
@@ -269,7 +285,7 @@ def merge_and_validate_plans(
                                 path=f"slides[{i}].numbers[{ni}].derivation.inputs[{di}].span_id",
                             )
 
-        # Notes & backup_qa strict validation
+        # Notes & backup_qa validation (tolerate missing span_id on backup_qa as soft warning in finish.py)
         notes = sl.get("notes")
         if notes is not None:
             if not isinstance(notes, dict):
@@ -283,8 +299,8 @@ def merge_and_validate_plans(
                 if not str(qitem.get("q") or "").strip():
                     lib.emit_error("PLAN_SCHEMA", "backup_qa item missing non-empty 'q'", path=f"slides[{i}].notes.backup_qa[{qi}].q")
                 qsid = qitem.get("span_id")
-                if not isinstance(qsid, str) or qsid not in spans_map:
-                    lib.emit_error("SPAN_NOT_FOUND", f"backup_qa span_id '{qsid}' missing or not found", path=f"slides[{i}].notes.backup_qa[{qi}].span_id")
+                if qsid is not None and (not isinstance(qsid, str) or qsid not in spans_map):
+                    lib.emit_error("SPAN_NOT_FOUND", f"backup_qa span_id '{qsid}' not found", path=f"slides[{i}].notes.backup_qa[{qi}].span_id")
 
     # Auto-populate title and references slides when AUTO_GENERATED
     paper = meta.get("paper") or {}
@@ -555,19 +571,42 @@ def _format_speaker_notes(notes_obj: Optional[Dict[str, Any]], spans_map: Dict[s
     return "\n".join(lines)
 
 
+def _format_figure_caption_label(fig: Dict[str, Any], frec: Dict[str, Any]) -> str:
+    panel = f"{fig['panel']}" if fig.get("panel") else ""
+    prefix = "Table" if frec["kind"] == "table" else "Fig."
+    vkind = frec.get("visual_kind", "")
+    tag = ""
+    if vkind == "schematic_or_architecture":
+        tag = " [Schematic]"
+    elif vkind == "experimental_chart":
+        tag = " [Data]"
+    cap_clean = re.sub(r"^(?:Figure|Fig\.?|Table|Tab\.?|图|表)\s*[A-Za-z]?\d+[a-zA-Z]?\s*[:.：\-–—\s]*", "", str(frec.get("caption") or ""), flags=re.IGNORECASE).strip()
+    if len(cap_clean) > 68:
+        cap_clean = cap_clean[:65] + "…"
+    return f"{prefix} {frec['number']}{panel} (p.{frec['source_page']}){tag}: {cap_clean}" if cap_clean else f"{prefix} {frec['number']}{panel} (p.{frec['source_page']}){tag}"
+
+
 def _format_source_citation(sl: Dict[str, Any], figures_map: Dict[str, Dict[str, Any]], spans_map: Dict[str, Dict[str, Any]]) -> str:
     parts: List[str] = []
+    pages = sorted({spans_map[s]["source_page"] for s in (sl.get("evidence") or []) if s in spans_map and spans_map[s].get("source_page", 0) > 0})
     fig = sl.get("figure")
+    fig_str = ""
     if fig and fig.get("id") in figures_map:
         frec = figures_map[fig["id"]]
         panel = f"{fig['panel']}" if fig.get("panel") else ""
         prefix = "Table" if frec["kind"] == "table" else "Fig."
-        parts.append(f"{prefix} {frec['number']}{panel}, p.{frec['source_page']}")
-    pages = sorted({spans_map[s]["source_page"] for s in (sl.get("evidence") or []) if s in spans_map})
+        vkind = frec.get("visual_kind", "")
+        vtag = " (schematic)" if vkind == "schematic_or_architecture" else ""
+        fp = frec["source_page"]
+        fig_str = f"{prefix} {frec['number']}{panel}{vtag}" if fp in pages else f"{prefix} {frec['number']}{panel}{vtag} (p.{fp})"
     if pages:
         p_str = ", ".join(f"p.{p}" for p in pages[:4])
-        if not parts or all(f"p.{p}" not in parts[0] for p in pages):
+        if fig_str:
+            parts.append(f"Source: {p_str}, {fig_str}")
+        else:
             parts.append(f"Source: {p_str}")
+    elif fig_str:
+        parts.append(f"Source: {fig_str}")
     return " | ".join(parts)
 
 
@@ -603,7 +642,7 @@ def _build_slide_content(
     ph_usage: List[Dict[str, Any]] = []
     added_footnote_box = False
 
-    # 1. Title placeholder
+    # 1. Title placeholder (preserve commanding >=26pt title hierarchy on content slides)
     title_text = sl["claim_title"]
     chosen_title_pt: Optional[float] = None
     if title_ph_info:
@@ -611,11 +650,14 @@ def _build_slide_content(
         if t_ph is not None and t_ph.has_text_frame:
             t_w = title_ph_info["width_in"] or (slide_w - 1.0)
             t_h = title_ph_info["height_in"] or 1.1
+            is_cover = role in ("title", "section")
+            title_tpl_cap = float(title_ph_info["default_font_pt"]) if is_cover else min(float(title_ph_info["default_font_pt"]), 30.0)
+            title_hier_floor = 26.0 if (not is_cover and t_h >= 0.85) else lib.FONT_MIN_PT["title"]
             t_pt, t_ov, t_hint = lib.fit_font_size(
                 [title_text],
                 t_w,
                 t_h,
-                template_pt=title_ph_info["default_font_pt"],
+                template_pt=title_tpl_cap,
                 min_pt=lib.FONT_MIN_PT["title"],
                 is_bullet=False,
             )
@@ -634,6 +676,15 @@ def _build_slide_content(
             )
             if t_ov:
                 overflows.append({"slide_no": sno, "element": "title", "code": "OVERFLOW", "hint": t_hint})
+            elif not is_cover and t_pt < title_hier_floor:
+                overflows.append(
+                    {
+                        "slide_no": sno,
+                        "element": "title",
+                        "code": "TITLE_TOO_LONG",
+                        "hint": f"标题偏长（当前压至 {t_pt:.0f}pt < {title_hier_floor:.0f}pt 视觉层级下限），请精简至 12–18 字或 ≤10 英文词",
+                    }
+                )
 
     # 2. Subtitle for title/section slides
     if role in ("title", "section") and subtitle_ph_info:
@@ -699,10 +750,10 @@ def _build_slide_content(
                     b_ph.width = Inches(bw)
                     changes.append(f"Slide {sno}: template lacks two-content layout; narrowed body placeholder to place figure beside bullets.")
 
-                # Respect template default while never letting body exceed title hierarchy
-                body_tpl_cap = float(text_ph_info["default_font_pt"])
+                # Enforce crisp academic typographic hierarchy: body <= min(tpl, 18pt, title - 8pt), floored at 12pt
+                body_tpl_cap = min(float(text_ph_info["default_font_pt"]), 18.0)
                 if chosen_title_pt is not None:
-                    body_tpl_cap = min(body_tpl_cap, max(lib.FONT_MIN_PT["body"], chosen_title_pt - 2.0))
+                    body_tpl_cap = min(body_tpl_cap, max(lib.FONT_MIN_PT["body"], chosen_title_pt - 8.0))
                 b_pt, b_ov, b_hint = lib.fit_font_size(
                     bullets,
                     bw,
@@ -743,43 +794,41 @@ def _build_slide_content(
                 if b_ov:
                     overflows.append({"slide_no": sno, "element": "body", "code": "OVERFLOW", "hint": b_hint})
 
-        # Insert cropped figure
+        # Insert cropped figure with on-slide provenance/type caption bar inside the figure box
         if has_fig:
             frec = figures_map[fig["id"]]
             img_path = work_dir / frec["crop_path"]
             if img_path.exists():
+                cap_h = 0.42
                 if fig_ph_info is not None:
                     f_ph = _get_placeholder_by_idx(slide, fig_ph_info["idx"])
+                    box_l, box_t = fig_ph_info["left_in"], fig_ph_info["top_in"]
+                    box_w, box_h = fig_ph_info["width_in"] or 4.2, fig_ph_info["height_in"] or 4.0
                     fig_placement = _insert_picture_fit(
-                        slide,
-                        img_path,
-                        fig_ph_info["left_in"],
-                        fig_ph_info["top_in"],
-                        fig_ph_info["width_in"] or 4.2,
-                        fig_ph_info["height_in"] or 4.0,
-                        target_ph=f_ph,
+                        slide, img_path, box_l, box_t, box_w, max(1.0, box_h - cap_h), target_ph=f_ph
                     )
                     fig_placement["placeholder_idx"] = fig_ph_info["idx"]
                 elif text_ph_info is not None:
-                    # Place in right half next to narrowed body placeholder
                     orig_w = text_ph_info["width_in"] or (slide_w - 1.2)
-                    fig_left = text_ph_info["left_in"] + orig_w * 0.51
-                    fig_w = orig_w * 0.49
+                    box_l, box_t = text_ph_info["left_in"] + orig_w * 0.51, text_ph_info["top_in"]
+                    box_w, box_h = orig_w * 0.49, text_ph_info["height_in"] or 4.0
                     fig_placement = _insert_picture_fit(
-                        slide,
-                        img_path,
-                        fig_left,
-                        text_ph_info["top_in"],
-                        fig_w,
-                        text_ph_info["height_in"] or 4.0,
-                        target_ph=None,
+                        slide, img_path, box_l, box_t, box_w, max(1.0, box_h - cap_h), target_ph=None
                     )
                     fig_placement["placeholder_idx"] = None
                 else:
+                    box_l, box_t, box_w, box_h = slide_w * 0.5, 1.5, slide_w * 0.45, slide_h - 2.3
                     fig_placement = _insert_picture_fit(
-                        slide, img_path, slide_w * 0.5, 1.5, slide_w * 0.45, slide_h - 2.3, target_ph=None
+                        slide, img_path, box_l, box_t, box_w, max(1.0, box_h - cap_h), target_ph=None
                     )
                     fig_placement["placeholder_idx"] = None
+
+                # Render clean figure caption directly below the placed image inside the figure box
+                cap_label = _format_figure_caption_label(fig, frec)
+                cap_top = min(box_t + box_h - cap_h, fig_placement["top_in"] + fig_placement["height_in"] + 0.05)
+                cap_tb = slide.shapes.add_textbox(Inches(box_l), Inches(cap_top), Inches(box_w), Inches(cap_h))
+                _write_text_to_frame(cap_tb.text_frame, [cap_label], 10.5, latin_body_sub, ea_font, is_bullet=False)
+                fig_placement["caption_label"] = cap_label
 
     # Remove any completely empty leftover body/picture placeholders so LibreOffice doesn't show "Click to add text"
     for pinfo in body_phs_info:
@@ -794,31 +843,49 @@ def _build_slide_content(
                 except Exception:
                     pass
 
-    # 4. Source citation footer (use real FOOTER placeholder if instantiated; otherwise add minimal textbox)
+    # 4. Source citation footer: ALWAYS use REAL master FOOTER placeholder (idx) when layout has one!
+    #    Only fall back to ADDED_FOOTNOTE_TEXTBOX if template layout genuinely lacks any FOOTER placeholder.
     cite_str = _format_source_citation(sl, figures_map, spans_map)
+    fallback_reason: Optional[str] = None
     if cite_str and role != "title":
-        ft_ph = _get_placeholder_by_idx(slide, footer_ph_info["idx"]) if footer_ph_info is not None else None
-        if ft_ph is not None and ft_ph.has_text_frame:
-            ft_pt = max(lib.FONT_MIN_PT["footnote"], min(11.0, footer_ph_info["default_font_pt"]))
-            _write_text_to_frame(ft_ph.text_frame, [cite_str], ft_pt, latin_body_sub, ea_font, is_bullet=False)
-            ph_usage.append(
-                {
-                    "idx": footer_ph_info["idx"],
-                    "role": "footnote",
-                    "type": "FOOTER",
-                    "font_pt": ft_pt,
-                    "template_default_pt": footer_ph_info["default_font_pt"],
-                    "no_autofit_written": True,
-                    "box_in": [
-                        footer_ph_info["left_in"],
-                        footer_ph_info["top_in"],
-                        footer_ph_info["width_in"] or (slide_w - 1.5),
-                        footer_ph_info["height_in"] or 0.4,
-                    ],
-                }
-            )
-        else:
-            # No instantiated footer placeholder on this slide -> add minimal source footnote textbox
+        ft_pt = max(lib.FONT_MIN_PT["footnote"], min(11.0, footer_ph_info["default_font_pt"])) if footer_ph_info else lib.FONT_MIN_PT["footnote"]
+        used_real_footer = False
+        if footer_ph_info is not None:
+            ft_ph = _get_placeholder_by_idx(slide, footer_ph_info["idx"])
+            if ft_ph is not None and ft_ph.has_text_frame:
+                _write_text_to_frame(ft_ph.text_frame, [cite_str], ft_pt, latin_body_sub, ea_font, is_bullet=False)
+                used_real_footer = True
+            else:
+                # Instantiate REAL OOXML <p:ph type="ftr" idx="..."/> with empty <p:spPr/> to inherit master footer position/theme!
+                used_real_footer = lib.instantiate_footer_or_sldnum_placeholder(
+                    slide=slide,
+                    ph_type="FOOTER",
+                    ph_idx=footer_ph_info["idx"],
+                    name=footer_ph_info.get("name", "Footer Placeholder"),
+                    text=cite_str,
+                    font_pt=ft_pt,
+                    latin_sub=latin_body_sub,
+                    ea_font=ea_font,
+                )
+            if used_real_footer:
+                ph_usage.append(
+                    {
+                        "idx": footer_ph_info["idx"],
+                        "role": "footnote",
+                        "type": "FOOTER",
+                        "font_pt": ft_pt,
+                        "template_default_pt": footer_ph_info["default_font_pt"],
+                        "no_autofit_written": True,
+                        "box_in": [
+                            footer_ph_info["left_in"],
+                            footer_ph_info["top_in"],
+                            footer_ph_info["width_in"] or (slide_w - 1.5),
+                            footer_ph_info["height_in"] or 0.4,
+                        ],
+                    }
+                )
+        if not used_real_footer:
+            fallback_reason = "layout_lacks_footer_placeholder" if footer_ph_info is None else "footer_placeholder_instantiation_failed"
             tb_left = 0.5
             tb_w = max(3.0, slide_w - 1.4)
             tb_h = 0.34
@@ -831,6 +898,7 @@ def _build_slide_content(
                     "idx": None,
                     "role": "footnote",
                     "type": "ADDED_FOOTNOTE_TEXTBOX",
+                    "fallback_reason": fallback_reason,
                     "font_pt": lib.FONT_MIN_PT["footnote"],
                     "template_default_pt": lib.FONT_MIN_PT["footnote"],
                     "no_autofit_written": True,
@@ -838,10 +906,21 @@ def _build_slide_content(
                 }
             )
 
-    if sldnum_ph_info is not None:
+    if sldnum_ph_info is not None and role != "title":
         sn_ph = _get_placeholder_by_idx(slide, sldnum_ph_info["idx"])
         if sn_ph is not None and sn_ph.has_text_frame:
             _write_text_to_frame(sn_ph.text_frame, [str(sno)], lib.FONT_MIN_PT["footnote"], latin_body_sub, ea_font, is_bullet=False)
+        else:
+            lib.instantiate_footer_or_sldnum_placeholder(
+                slide=slide,
+                ph_type="SLIDE_NUMBER",
+                ph_idx=sldnum_ph_info["idx"],
+                name=sldnum_ph_info.get("name", "Slide Number Placeholder"),
+                text=str(sno),
+                font_pt=lib.FONT_MIN_PT["footnote"],
+                latin_sub=latin_body_sub,
+                ea_font=ea_font,
+            )
 
     # 5. Speaker notes
     notes_str = _format_speaker_notes(sl.get("notes"), spans_map)
@@ -898,14 +977,17 @@ def _build_slide_spec_stdlib(
     picture_spec: Optional[Dict[str, Any]] = None
     fig_placement: Optional[Dict[str, Any]] = None
 
-    # 1. Title
+    # 1. Title (same >=26pt visual hierarchy as python-pptx path)
     title_text = sl["claim_title"]
     chosen_title_pt: Optional[float] = None
     if title_ph_info:
         t_w = title_ph_info["width_in"] or (slide_w - 1.0)
         t_h = title_ph_info["height_in"] or 1.1
+        is_cover = role in ("title", "section")
+        title_tpl_cap = float(title_ph_info["default_font_pt"]) if is_cover else min(float(title_ph_info["default_font_pt"]), 30.0)
+        title_hier_floor = 26.0 if (not is_cover and t_h >= 0.85) else lib.FONT_MIN_PT["title"]
         t_pt, t_ov, t_hint = lib.fit_font_size(
-            [title_text], t_w, t_h, template_pt=title_ph_info["default_font_pt"], min_pt=lib.FONT_MIN_PT["title"], is_bullet=False
+            [title_text], t_w, t_h, template_pt=title_tpl_cap, min_pt=lib.FONT_MIN_PT["title"], is_bullet=False
         )
         chosen_title_pt = t_pt
         ph_specs.append(
@@ -933,6 +1015,15 @@ def _build_slide_spec_stdlib(
         )
         if t_ov:
             overflows.append({"slide_no": sno, "element": "title", "code": "OVERFLOW", "hint": t_hint})
+        elif not is_cover and t_pt < title_hier_floor:
+            overflows.append(
+                {
+                    "slide_no": sno,
+                    "element": "title",
+                    "code": "TITLE_TOO_LONG",
+                    "hint": f"标题偏长（当前压至 {t_pt:.0f}pt < {title_hier_floor:.0f}pt 视觉层级下限），请精简至 12–18 字或 ≤10 英文词",
+                }
+            )
 
     # 2. Subtitle
     if role in ("title", "section") and subtitle_ph_info:
@@ -999,9 +1090,9 @@ def _build_slide_spec_stdlib(
                 bw = round(bw * 0.48, 3)
                 override_box = (text_ph_info["left_in"], text_ph_info["top_in"], bw, bh)
                 changes.append(f"Slide {sno}: template lacks two-content layout; narrowed body placeholder to place figure beside bullets.")
-            body_tpl_cap = float(text_ph_info["default_font_pt"])
+            body_tpl_cap = min(float(text_ph_info["default_font_pt"]), 18.0)
             if chosen_title_pt is not None:
-                body_tpl_cap = min(body_tpl_cap, max(lib.FONT_MIN_PT["body"], chosen_title_pt - 2.0))
+                body_tpl_cap = min(body_tpl_cap, max(lib.FONT_MIN_PT["body"], chosen_title_pt - 8.0))
             b_pt, b_ov, b_hint = lib.fit_font_size(
                 bullets, bw, bh, template_pt=body_tpl_cap, min_pt=lib.FONT_MIN_PT["body"], is_bullet=True
             )
@@ -1045,25 +1136,37 @@ def _build_slide_spec_stdlib(
             frec = figures_map[fig["id"]]
             img_path = work_dir / frec["crop_path"]
             if img_path.exists():
+                cap_h = 0.42
                 if fig_ph_info is not None:
-                    box = _compute_aspect_fit_box(
-                        img_path, fig_ph_info["left_in"], fig_ph_info["top_in"], fig_ph_info["width_in"] or 4.2, fig_ph_info["height_in"] or 4.0
-                    )
+                    box_l, box_t = fig_ph_info["left_in"], fig_ph_info["top_in"]
+                    box_w, box_h = fig_ph_info["width_in"] or 4.2, fig_ph_info["height_in"] or 4.0
+                    box = _compute_aspect_fit_box(img_path, box_l, box_t, box_w, max(1.0, box_h - cap_h))
                     box["placeholder_idx"] = fig_ph_info["idx"]
                 elif text_ph_info is not None:
                     orig_w = text_ph_info["width_in"] or (slide_w - 1.2)
-                    box = _compute_aspect_fit_box(
-                        img_path, text_ph_info["left_in"] + orig_w * 0.51, text_ph_info["top_in"], orig_w * 0.49, text_ph_info["height_in"] or 4.0
-                    )
+                    box_l, box_t = text_ph_info["left_in"] + orig_w * 0.51, text_ph_info["top_in"]
+                    box_w, box_h = orig_w * 0.49, text_ph_info["height_in"] or 4.0
+                    box = _compute_aspect_fit_box(img_path, box_l, box_t, box_w, max(1.0, box_h - cap_h))
                     box["placeholder_idx"] = None
                 else:
-                    box = _compute_aspect_fit_box(img_path, slide_w * 0.5, 1.5, slide_w * 0.45, slide_h - 2.3)
+                    box_l, box_t, box_w, box_h = slide_w * 0.5, 1.5, slide_w * 0.45, slide_h - 2.3
+                    box = _compute_aspect_fit_box(img_path, box_l, box_t, box_w, max(1.0, box_h - cap_h))
                     box["placeholder_idx"] = None
+                cap_label = _format_figure_caption_label(fig, frec)
+                cap_top = min(box_t + box_h - cap_h, box["top_in"] + box["height_in"] + 0.05)
+                box["caption_label"] = cap_label
                 fig_placement = box
                 picture_spec = {
                     "fig_id": frec["id"],
                     "img_path": str(img_path),
                     "box_in": (box["left_in"], box["top_in"], box["width_in"], box["height_in"]),
+                    "caption_box": {
+                        "box_in": (box_l, cap_top, box_w, cap_h),
+                        "text": cap_label,
+                        "font_pt": 10.5,
+                        "latin_sub": latin_body_sub,
+                        "ea_font": ea_font,
+                    },
                 }
 
     # 4. Footnote / slide number
@@ -1109,6 +1212,7 @@ def _build_slide_spec_stdlib(
                     "idx": None,
                     "role": "footnote",
                     "type": "ADDED_FOOTNOTE_TEXTBOX",
+                    "fallback_reason": "layout_lacks_footer_placeholder",
                     "font_pt": lib.FONT_MIN_PT["footnote"],
                     "template_default_pt": lib.FONT_MIN_PT["footnote"],
                     "no_autofit_written": True,
@@ -1116,7 +1220,7 @@ def _build_slide_spec_stdlib(
                 }
             )
 
-    if sldnum_ph_info is not None:
+    if sldnum_ph_info is not None and role != "title":
         ph_specs.append(
             {
                 "name": sldnum_ph_info.get("name", "Slide Number"),

@@ -57,10 +57,8 @@ def render_deck(
         shutil.rmtree(render_tmp, ignore_errors=True)
     render_tmp.mkdir(parents=True, exist_ok=True)
 
-    elapsed_now = lib.clock_elapsed(work_dir)
-    remaining_s = max(20, 840 - elapsed_now)
-    lo_timeout = min(120, remaining_s)
-    ppm_timeout = min(60, remaining_s)
+    lo_timeout = 120
+    ppm_timeout = 60
 
     cmd_lo = [
         soffice_bin,
@@ -210,19 +208,17 @@ def check_3_two_layer_numbers(
             val_raw = str(nobj.get("value", "")).strip()
             declared_raws.append(val_raw)
 
+            matched_any = False
             if nobj.get("span_id"):
                 sid = str(nobj["span_id"])
                 rec = spans_map.get(sid)
-                if not rec:
-                    msg = f"numbers[{ni}] span_id '{sid}' not found"
-                    hard_fails.append({"slide_index": sno, "code": "NUMBER_MISMATCH", "value": val_raw, "detail": msg})
-                    repair_targets.append({"slide_no": sno, "code": "NUMBER_MISMATCH", "hint": msg})
-                elif lib.number_matches_text(val_raw, rec["text"]):
+                if rec and lib.number_matches_text(val_raw, rec["text"]):
                     verified_details.append(
                         {"slide_index": sno, "value": val_raw, "source_type": "span", "span": lib.expand_span(sid, spans_map), "passed": True}
                     )
-                else:
-                    msg = f"Declared number '{val_raw}' not found in {sid}"
+                    matched_any = True
+                elif not nobj.get("table") and not nobj.get("derivation"):
+                    msg = f"numbers[{ni}] span_id '{sid}' not found" if not rec else f"Declared number '{val_raw}' not found in {sid}"
                     hard_fails.append(
                         {
                             "slide_index": sno,
@@ -233,7 +229,7 @@ def check_3_two_layer_numbers(
                         }
                     )
                     repair_targets.append({"slide_no": sno, "code": "NUMBER_MISMATCH", "hint": f"Fix number '{val_raw}' or cite matching span_id"})
-            elif nobj.get("table"):
+            if not matched_any and nobj.get("table"):
                 tid = str(nobj["table"])
                 ok_cell, cell_txt, msg = lib.lookup_table_cell(tables_map, tid, nobj.get("row"), nobj.get("col"))
                 if ok_cell and lib.number_matches_text(val_raw, cell_txt or ""):
@@ -246,11 +242,12 @@ def check_3_two_layer_numbers(
                             "passed": True,
                         }
                     )
-                else:
+                    matched_any = True
+                elif not nobj.get("derivation"):
                     detail = f"Table cell mismatch for '{val_raw}' in {tid}[row={nobj.get('row')}, col={nobj.get('col')}]: {msg} (cell='{cell_txt}')"
                     hard_fails.append({"slide_index": sno, "code": "TABLE_NUMBER_MISMATCH", "value": val_raw, "detail": detail})
                     repair_targets.append({"slide_no": sno, "code": "TABLE_NUMBER_MISMATCH", "hint": detail})
-            elif nobj.get("derivation"):
+            if not matched_any and nobj.get("derivation"):
                 ok_d, msg_d, comp = lib.verify_derivation(val_raw, nobj["derivation"], spans_map, tables_map)
                 exp_inputs = []
                 for inp in (nobj["derivation"].get("inputs") or []):
@@ -270,10 +267,11 @@ def check_3_two_layer_numbers(
                             "passed": True,
                         }
                     )
+                    matched_any = True
                 else:
                     hard_fails.append({"slide_index": sno, "code": "DERIVATION_FAIL", "value": val_raw, "inputs": exp_inputs, "detail": msg_d})
                     repair_targets.append({"slide_no": sno, "code": "DERIVATION_FAIL", "hint": msg_d})
-            else:
+            if not matched_any and not nobj.get("span_id") and not nobj.get("table") and not nobj.get("derivation"):
                 msg = f"numbers[{ni}] '{val_raw}' missing span_id, table, or derivation"
                 hard_fails.append({"slide_index": sno, "code": "NUMBER_UNGROUNDED", "value": val_raw, "detail": msg})
                 repair_targets.append({"slide_no": sno, "code": "NUMBER_UNGROUNDED", "hint": msg})
@@ -625,13 +623,22 @@ def check_5_render_verification(
 
         doc.close()
 
-    # Check preview PNG count
+    # Check preview PNG count against ACTUAL files on disk and report exact missing slide numbers
     pngs = sorted(previews_dir.glob("slide_*.png")) if previews_dir.exists() else []
-    if len(pngs) != expected_slides:
+    actual_nums = {
+        int(m.group(1))
+        for p in pngs
+        for m in [re.search(r"slide_(\d+)\.png$", p.name)]
+        if m
+    }
+    expected_nums = set(range(1, expected_slides + 1))
+    missing_pngs = sorted(expected_nums - actual_nums)
+    if missing_pngs or len(pngs) != expected_slides:
+        miss_str = ", ".join(f"slide_{n:02d}.png" for n in missing_pngs) if missing_pngs else f"got {len(pngs)} != {expected_slides}"
         hard_fails.append(
             {
                 "code": "PREVIEW_PNG_MISMATCH",
-                "detail": f"Found {len(pngs)} preview PNGs in previews/, expected {expected_slides}",
+                "detail": f"Found {len(pngs)}/{expected_slides} preview PNGs on disk (missing: {miss_str})",
             }
         )
 
@@ -694,6 +701,7 @@ def check_7_storyline_and_pacing(
     slides: List[Dict[str, Any]],
     constraints: Dict[str, Any],
     has_pending: bool,
+    edit_mode: bool = False,
 ) -> Dict[str, Any]:
     hard_fails: List[Dict[str, Any]] = []
     soft_warnings: List[Dict[str, Any]] = []
@@ -701,6 +709,18 @@ def check_7_storyline_and_pacing(
 
     roles_present = {sl["role"] for sl in slides}
     missing_core = [r for r in lib.CORE_ROLES if r not in roles_present]
+    # On short <=5-slide decks or starting-deck edits, allow 'limitation' to be integrated inside conclusion/notes
+    if "limitation" in missing_core and (len(slides) <= 5 or edit_mode):
+        all_txt = " ".join(
+            sl.get("claim_title", "")
+            + " "
+            + " ".join(sl.get("bullets") or [])
+            + " "
+            + str((sl.get("notes") or {}).get("conditions_and_limits", ""))
+            for sl in slides
+        )
+        if re.search(r"\b(limitation|caveat|future\s+work|boundary|weakness)\b|局限|不足|边界|限制", all_txt, re.IGNORECASE):
+            missing_core.remove("limitation")
     if missing_core:
         msg = f"Missing core storyline role(s): {', '.join(missing_core)}"
         hard_fails.append({"code": "MISSING_CORE_ROLES", "detail": msg})
@@ -770,6 +790,7 @@ def build_result_and_audit(
     preview_paths: List[str],
     rendered: bool,
     output_dir: Path,
+    work_dir: Optional[Path] = None,
 ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
     contract = meta["contract"]
     paper = meta["paper"]
@@ -826,10 +847,18 @@ def build_result_and_audit(
     if not rendered:
         unc["layout"].append("PDF/PNG rendering skipped (--no-render) or incomplete.")
 
+    # Always derive previews strictly from ACTUAL files on disk (never advertise a missing PNG!)
+    previews_dir = output_dir / "previews"
+    actual_preview_paths = (
+        [f"previews/{p.name}" for p in sorted(previews_dir.glob("slide_*.png"))]
+        if (rendered and previews_dir.exists())
+        else []
+    )
+
     artifacts: Dict[str, Any] = {
         "pptx": contract["pptx_filename"],
         "pdf": contract["pdf_filename"] if (rendered and (output_dir / contract["pdf_filename"]).exists()) else None,
-        "previews": preview_paths if rendered else [],
+        "previews": actual_preview_paths,
         "evidence_map": "evidence_map.json",
         "layout_report": "layout_report.json",
         "verification": "verification.json",
@@ -841,6 +870,7 @@ def build_result_and_audit(
         "build_id": deck_state.get("build_id"),
         "case_status": case_status,
         "parse_status": paper.get("parse_status", "ok"),
+        "edit_mode": bool(deck_state.get("edit_mode")),
         "rendered": rendered,
         "pending_slides": deck_state.get("pending_slides") or [],
         "hard_fail_count": verification["summary"]["hard_fail_count"],
@@ -855,6 +885,7 @@ def build_result_and_audit(
         "status_detail": status_detail,
         "paper_file": paper["file"],
         "total_slides": deck_state["total_slides"],
+        "edit_mode": bool(deck_state.get("edit_mode")),
         "sources": expanded_sources,
         "changes": list(deck_state.get("changes") or []),
         "uncertainty": unc,
@@ -863,10 +894,20 @@ def build_result_and_audit(
     if contract["status_key"] != "status":
         full_result["status"] = mapped_status
 
+    # Merge optional model-supplied custom contract fields (/app/work/plan/result_extra.json)
+    if work_dir is not None:
+        extra_path = work_dir / "plan" / "result_extra.json"
+        extra_data = lib.read_json(extra_path, None)
+        if isinstance(extra_data, dict):
+            for ek, ev in extra_data.items():
+                if ek not in ("case_id", "status", contract["status_key"]):
+                    full_result[ek] = ev
+
     # Inline any contract-named fields explicitly (supports JSON Schema, plain dict, and string-list contracts!)
     inline_set = set(contract.get("inline_fields") or []) | set(contract.get("required_fields") or [])
     field_descs = contract.get("field_descriptions") or {}
     c5_check = next((c for c in (verification.get("checks") or []) if c.get("check") == "5_render_verification"), {})
+    constraints = meta.get("constraints") or {}
 
     editable_pres_payload = {
         "pptx": contract["pptx_filename"],
@@ -888,9 +929,10 @@ def build_result_and_audit(
     render_version_payload: Dict[str, Any] = {
         "pptx": contract["pptx_filename"],
         "pdf": artifacts["pdf"],
-        "previews": artifacts["previews"],
+        "previews": actual_preview_paths,
         "rendered": rendered,
         "template_file": layout_report.get("template_file"),
+        "edit_mode": bool(deck_state.get("edit_mode")),
         "font_substitutions": layout_report.get("font_substitutions") or [],
         "cjk_font": layout_report.get("cjk_font"),
         "pdf_fonts": c5_check.get("pdf_fonts") or [],
@@ -899,19 +941,58 @@ def build_result_and_audit(
     if artifacts.get("before_after_diff"):
         render_version_payload["before_after_diff"] = artifacts["before_after_diff"]
 
+    speaker_notes_payload = [
+        {
+            "slide_index": s.get("slide_index", s["slide_no"]),
+            "role": s["role"],
+            "claim_title": s["claim_title"],
+            "notes": s.get("notes") or {},
+        }
+        for s in (deck_state.get("slides") or [])
+    ]
+    all_output_files = [contract["pptx_filename"]] + ([artifacts["pdf"]] if artifacts["pdf"] else []) + actual_preview_paths + [
+        "evidence_map.json", "layout_report.json", "verification.json", "result.json"
+    ]
+
     inline_map = {
         "evidence_map": evidence_map,
         "slide_evidence_map": evidence_map,
+        "evidence_map_path": "evidence_map.json",
         "layout_report": layout_report,
         "verification": verification,
         "editable_presentation": editable_pres_payload,
+        "presentation": editable_pres_payload,
+        "deck": editable_pres_payload,
         "render_and_version_record": render_version_payload,
         "render_record": render_version_payload,
+        "render_report": render_version_payload,
         "version_record": render_version_payload,
+        "pptx_filename": contract["pptx_filename"],
+        "pptx_file": contract["pptx_filename"],
         "pptx_path": contract["pptx_filename"],
+        "pptx": contract["pptx_filename"],
+        "deck_path": contract["pptx_filename"],
+        "deck_file": contract["pptx_filename"],
+        "slides_pptx": contract["pptx_filename"],
+        "pdf_filename": artifacts["pdf"] or contract["pdf_filename"],
+        "pdf_file": artifacts["pdf"] or contract["pdf_filename"],
         "pdf_path": artifacts["pdf"] or "",
-        "previews": artifacts["previews"],
+        "pdf": artifacts["pdf"] or "",
+        "previews": actual_preview_paths,
+        "preview_paths": actual_preview_paths,
+        "preview_images": actual_preview_paths,
+        "files": all_output_files,
         "slides": evidence_map.get("slides") or [],
+        "slide_count": deck_state["total_slides"],
+        "speaker_notes": speaker_notes_payload,
+        "notes": speaker_notes_payload,
+        "audience": constraints.get("audience", ""),
+        "duration_minutes": constraints.get("duration_min", 10.0),
+        "template_used": layout_report.get("template_file", ""),
+        "template_compliance": layout_report,
+        "font_report": {"font_substitutions": layout_report.get("font_substitutions") or [], "cjk_font": layout_report.get("cjk_font"), "pdf_fonts": c5_check.get("pdf_fonts") or []},
+        "key_claims": [{"slide_index": s.get("slide_index", s["slide_no"]), "role": s["role"], "claim_title": s["claim_title"]} for s in (deck_state.get("slides") or [])],
+        "limitations": [s["claim_title"] for s in (deck_state.get("slides") or []) if s["role"] == "limitation"] or unc.get("content") or [],
         "deck_summary": editable_pres_payload,
     }
 
@@ -921,7 +1002,7 @@ def build_result_and_audit(
             continue
         if fname in inline_map:
             full_result[fname] = inline_map[fname]
-            if fname in ("evidence_map", "slide_evidence_map", "layout_report", "verification", "slides"):
+            if fname in ("evidence_map", "slide_evidence_map", "layout_report", "verification", "slides", "speaker_notes", "template_compliance"):
                 has_large_inline = True
             continue
         # Semantic match on English/Chinese contract key name + description
@@ -931,12 +1012,15 @@ def build_result_and_audit(
             has_large_inline = True
         elif any(k in hint_text for k in ("渲染", "版本记录", "render", "version_record", "font", "preview", "导出")):
             full_result[fname] = render_version_payload
+        elif any(k in hint_text for k in ("讲稿", "备注", "speaker", "notes")):
+            full_result[fname] = speaker_notes_payload
+            has_large_inline = True
         elif any(k in hint_text for k in ("演示文件", "可编辑", "presentation", "pptx", "slide_deck", "deck", "幻灯片")):
             full_result[fname] = editable_pres_payload
         elif any(k in hint_text for k in ("核验", "校验", "verify", "verification", "check")):
             full_result[fname] = verification
             has_large_inline = True
-        elif any(k in hint_text for k in ("版面", "布局", "layout")):
+        elif any(k in hint_text for k in ("版面", "布局", "layout", "模板")):
             full_result[fname] = layout_report
             has_large_inline = True
         elif any(k in hint_text for k in ("总结", "摘要", "summary")):
@@ -1063,11 +1147,11 @@ def main() -> None:
         for rw in render_warns:
             c5["soft_warnings"].append({"code": "RENDER_WARN", "detail": rw})
     c6 = check_6_notes_overlap(slides)
-    c7 = check_7_storyline_and_pacing(slides, meta.get("constraints") or {}, has_pending=has_pending)
+    c7 = check_7_storyline_and_pacing(slides, meta.get("constraints") or {}, has_pending=has_pending, edit_mode=bool(deck_state.get("edit_mode")))
 
     checks = [c1, c2, c3, c4, c5, c6, c7]
 
-    # Collect all hard_fails, soft_warnings, and repair_targets (including build-time OVERFLOWs)
+    # Collect all hard_fails, soft_warnings, and repair_targets (including build-time OVERFLOW & TITLE_TOO_LONG)
     all_hard: List[Dict[str, Any]] = []
     all_soft: List[Dict[str, Any]] = []
     repair_targets: List[Dict[str, Any]] = []
@@ -1080,7 +1164,7 @@ def main() -> None:
             repair_targets.append({"slide_no": int(sno), "code": str(code), "hint": str(hint)})
 
     for ov in layout_report.get("overflows") or []:
-        _add_rt(ov.get("slide_no", 1), "OVERFLOW", ov.get("hint", "Text overflows placeholder"))
+        _add_rt(ov.get("slide_no", 1), ov.get("code", "OVERFLOW"), ov.get("hint", "Text overflows placeholder"))
 
     for chk in checks:
         all_hard.extend(chk.get("hard_fails") or [])
@@ -1088,22 +1172,25 @@ def main() -> None:
         for rt in chk.get("repair_targets") or []:
             _add_rt(rt.get("slide_no", 1), rt.get("code", "REPAIR"), rt.get("hint", ""))
 
-    # Determine honest case_status and next action:
-    # 'complete' requires: no hard_fail, no PLAN_PENDING, real render for THIS build, AND no blocking OVERFLOW!
+    # Determine honest case_status and next action (NO premature 600s cutoff!):
+    # 'complete' requires: no hard_fail, no PLAN_PENDING, real render for THIS build, AND no hard OVERFLOW!
+    # Note: TITLE_TOO_LONG (title 20-25pt, still above 20pt hard floor and unclipped in PDF) surfaces in repair_targets
+    # so the agent can tighten the title, while hard OVERFLOW blocks 'complete'.
     has_hard_fail = len(all_hard) > 0
-    has_overflow = any(rt["code"] == "OVERFLOW" for rt in repair_targets)
+    has_hard_overflow = any(rt["code"] == "OVERFLOW" for rt in repair_targets)
+    has_any_repair = len(repair_targets) > 0
     elapsed = lib.clock_elapsed(work_dir)
 
-    if has_hard_fail or has_pending or (not rendered) or has_overflow:
+    if has_hard_fail or has_pending or (not rendered) or has_hard_overflow:
         case_status = "incomplete"
     else:
         case_status = "complete"
 
-    if args.final or elapsed > 600:
+    if args.final:
         next_action = "final"
     elif has_pending:
         next_action = "write_part2"
-    elif has_hard_fail or has_overflow or (not rendered):
+    elif has_hard_fail or has_any_repair or (not rendered):
         next_action = "repair"
     else:
         next_action = "done"
@@ -1137,13 +1224,13 @@ def main() -> None:
         preview_paths=preview_paths,
         rendered=rendered,
         output_dir=output_dir,
+        work_dir=work_dir,
     )
 
     # Check 1 contract completeness enforcement: EVERY output_contract required field must exist AND be non-empty!
     def _is_empty_contract_val(v: Any) -> bool:
         return v is None or v == "" or v == [] or v == {}
 
-    # Allow genuinely empty lists for naturally empty fields like 'changes' / 'uncertainty' when there are none
     allow_empty_fields = {"changes", "uncertainty", "warnings"}
     missing_req = [rf for rf in (contract.get("required_fields") or []) if rf not in result_obj]
     empty_req = [
@@ -1153,21 +1240,23 @@ def main() -> None:
     ]
     if missing_req or empty_req:
         if missing_req:
-            msg = f"Missing required output_contract fields in result.json: {', '.join(missing_req)}"
+            msg = f"Missing required output_contract fields in result.json: {', '.join(missing_req)} (provide via /app/work/plan/result_extra.json)"
             c1["hard_fails"].append({"code": "CONTRACT_FIELD_MISSING", "detail": msg})
             all_hard.append({"code": "CONTRACT_FIELD_MISSING", "detail": msg})
+            _add_rt(1, "CONTRACT_FIELD_MISSING", msg)
         if empty_req:
-            msg = f"Empty required output_contract fields in result.json: {', '.join(empty_req)}"
+            msg = f"Empty required output_contract fields in result.json: {', '.join(empty_req)} (provide via /app/work/plan/result_extra.json)"
             c1["hard_fails"].append({"code": "CONTRACT_FIELD_EMPTY", "detail": msg})
             all_hard.append({"code": "CONTRACT_FIELD_EMPTY", "detail": msg})
+            _add_rt(1, "CONTRACT_FIELD_EMPTY", msg)
         c1["status"] = "fail"
         case_status = "incomplete"
-        if not args.final and elapsed <= 600:
+        if not args.final:
             next_action = "repair"
         verification["case_status"] = case_status
         verification["summary"]["hard_fail_count"] = len(all_hard)
+        verification["repair_targets"] = repair_targets
         lib.atomic_write_json(output_dir / "verification.json", verification)
-        # Re-serialize result_obj with honest 'incomplete' status!
         result_obj, audit_obj = build_result_and_audit(
             meta=meta,
             deck_state=deck_state,
@@ -1180,6 +1269,7 @@ def main() -> None:
             preview_paths=preview_paths,
             rendered=rendered,
             output_dir=output_dir,
+            work_dir=work_dir,
         )
 
     lib.atomic_write_json(output_dir / contract["result_filename"], result_obj)

@@ -58,7 +58,7 @@ python3 "$S/build.py" && python3 "$S/finish.py" --no-render
 # Agent 写入 plan/part2.json
 python3 "$S/build.py" && python3 "$S/finish.py"
 # 如有 repair_targets，仅修复对应页后再执行一次 build.py && finish.py
-# 若 elapsed > 600s 或任意阶段需立即落盘：
+# 若遇外部渲染异常需立即落盘：
 python3 "$S/finish.py" --final
 ```
 
