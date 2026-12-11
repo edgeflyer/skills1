@@ -1,11 +1,16 @@
 {
-  "_example_notice": "EXAMPLE ONLY — Illustrative /app/output/result.json format with all span_id values expanded to {span_id, source_page, quote}. Not a formal case output.",
+  "_example_notice": "EXAMPLE ONLY — Illustrative /app/output/result.json format (v3.0) with source_file preserved and independent pdf_rendered/png_rendered flags. Not a formal case output.",
   "case_id": "example-demo-case",
   "status": "complete",
   "status_detail": {
+    "build_id": "a1b2c3d4e5f6",
+    "task_mode": "create_from_template",
     "case_status": "complete",
     "parse_status": "ok",
+    "edit_mode": false,
     "rendered": true,
+    "pdf_rendered": true,
+    "png_rendered": true,
     "pending_slides": [],
     "hard_fail_count": 0,
     "soft_warning_count": 0,
@@ -16,29 +21,22 @@
   "sources": [
     {
       "span_id": "p1-s04",
+      "source_file": "example_paper.pdf",
       "source_page": 1,
+      "section": "1. Introduction",
       "quote": "At 128K context length, the KV cache accounts for over 72% of total inference memory."
     },
     {
-      "span_id": "p6-s04",
-      "source_page": 6,
-      "quote": "Under a 20% cache budget, our method retains 98% of full-cache accuracy across benchmarks."
-    },
-    {
-      "span_id": "p6-s05",
-      "source_page": 6,
-      "quote": "Our compressed decoding throughput reaches 41.0 tokens/s at 64K context."
-    },
-    {
-      "span_id": "p6-s06",
-      "source_page": 6,
-      "quote": "The full-cache baseline achieves 10.0 tokens/s under the same hardware setup."
+      "span_id": "p3-s02",
+      "source_file": "example_paper.pdf",
+      "source_page": 3,
+      "section": "4. Evaluation",
+      "quote": "Under a 20% cache budget, our method retains 98.2% of full-cache accuracy (98.1 vs 99.9) while accelerating decoding to 41.0 tok/s."
     }
   ],
   "changes": [
     "Deleted 2 template sample slide(s) cleanly (sldId + rels).",
-    "Font substitution (minor/body): Calibri -> Carlito (metric_compatible=True)",
-    "Explicit East Asian CJK font set on CJK runs: Noto Sans CJK SC"
+    "Rendered Table T1 as theme-linked native editable <a:tbl> with Ours row highlighted."
   ],
   "uncertainty": {
     "extraction": [],

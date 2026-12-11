@@ -1,122 +1,154 @@
 {
-  "_example_notice": "EXAMPLE ONLY — Illustrative slide plan demonstrating storyline + part1/part2 schema. Not a formal case answer.",
+  "_example_notice": "EXAMPLE ONLY (Example 1: Standard Academic Deck with Native Table, KPI Cards, Attribution & Takeaway). Not a formal case answer.",
   "slides": [
     {
       "slide_no": 1,
       "role": "title",
       "layout": "auto",
-      "claim_title": "Budgeted KV-Cache Compression for Long-Context Reasoning"
+      "claim_title": "Budgeted KV-Cache Compression for Long-Context Reasoning",
+      "highlights": [
+        "Training-Free Allocation",
+        "20% KV Budget",
+        "98.2% Full-Cache Acc Retained",
+        "4.1× Decoding Speedup"
+      ]
     },
     {
       "slide_no": 2,
       "role": "problem",
+      "covers": ["problem"],
       "layout": "auto",
-      "claim_title": "长上下文推理的显存瓶颈主要来自 KV 缓存线性膨胀",
+      "claim_title": "KV-Cache Memory Dominates Long-Context LLM Inference",
       "bullets": [
-        "128K 上下文下 KV 缓存占推理显存超过 72%",
-        "现有均匀丢弃策略在多跳检索任务上精度骤降"
+        "Memory Bottleneck: At 128K context, KV cache exceeds 72% of total GPU inference memory",
+        "Static Eviction Failure: Uniform layer budgets prematurely evict multi-hop bridge tokens",
+        "Adaptation Cost: Learned compression baselines require 10,000 extra fine-tuning steps"
       ],
-      "evidence": ["p1-s04", "p2-s02"],
+      "takeaway": "Practical long-context serving needs training-free, layer-adaptive KV allocation.",
+      "evidence": ["p1-s04", "p1-s06"],
       "numbers": [
-        {"value": "72%", "span_id": "p1-s04"}
+        {"value": "72%", "span_id": "p1-s04", "attribution": "baseline_prior_work", "value_kind": "absolute"}
       ],
       "notes": {
-        "transition": "先交代为什么长文本推理部署受限于显存而不是算力。",
-        "emphasis": "提醒听众注意：瓶颈随序列长度线性增长，而传统剪枝会破坏跨段落依赖。",
-        "conditions_and_limits": "该比例在 batch size=1、FP16 权重设置下测得。",
+        "transition": "Let us start with why serving long-context models is fundamentally memory-bound rather than compute-bound.",
+        "emphasis": "Notice that once sequences grow to 128K tokens, cache footprint overtakes model weights, and uniform eviction across layers hurts middle reasoning layers the most.",
+        "conditions_and_limits": "Measured under FP16 weights with batch size 1 on a single 80GB GPU.",
         "backup_qa": [
-          {"q": "增大 batch size 时显存占比是否进一步上升？", "span_id": "p2-s05"}
+          {"q": "Does cache dominance worsen at larger batch sizes?", "a": "Yes, KV cache scales linearly with both batch size and sequence length.", "span_id": "p1-s05"}
         ]
       }
     },
     {
       "slide_no": 3,
       "role": "method",
+      "covers": ["method"],
       "layout": "auto",
-      "claim_title": "两阶段注意力熵引导预算分配保留关键桥接 token",
+      "claim_title": "Two-Stage Entropy Profiling Allocates Layer Budgets Training-Free",
       "bullets": [
-        "按层注意力熵动态划分头部缓存配额",
-        "窗口滑移时保留高跨度注意力的桥接键值对"
+        "Stage 1 — Prefill Entropy: Compute normalized Shannon entropy per head to size layer quotas",
+        "Stage 2 — Bridge Guard: Protect high-dispersion bridge tokens linking distant context segments",
+        "Low Overhead: One-pass prefill profiling adds only 2.8% latency with zero parameter updates"
       ],
       "figure": {"id": "F1"},
-      "evidence": ["p3-s06", "p4-s03"],
+      "evidence": ["p2-s03", "p2-s06"],
+      "numbers": [
+        {"value": "2.8%", "span_id": "p2-s06", "attribution": "this_work", "value_kind": "absolute"}
+      ],
       "notes": {
-        "transition": "针对上述均匀丢弃缺陷，下面介绍本文的自适应分配机制。",
-        "emphasis": "结合右图流程说明两阶段如何避免逐层手调超参。",
-        "conditions_and_limits": "额外统计开销集中在 prefill 阶段。",
+        "transition": "To fix static eviction without retraining, we exploit the skewed entropy structure across Transformer heads.",
+        "emphasis": "Walk through the schematic from left to right: Stage 1 profiles attention entropy during prefill to allocate larger budgets to dispersed heads, while Stage 2 pins bridge tokens.",
+        "conditions_and_limits": "Requires access to prefill attention statistics; no custom CUDA kernel recompilation needed.",
         "backup_qa": [
-          {"q": "熵估计是否需要额外训练参数？", "span_id": "p4-s08"}
+          {"q": "Are any model weights fine-tuned?", "a": "No, the method is completely training-free at inference time.", "span_id": "p2-s03"}
         ]
       }
     },
     {
       "slide_no": 4,
       "role": "result",
+      "covers": ["result"],
       "layout": "auto",
-      "claim_title": "在 20% 缓存预算下仍保持全缓存 98% 的精度并加速 4.1×",
+      "claim_title": "20% KV Budget Retains 98.2% Full-Cache Accuracy at 4.1× Speedup",
       "bullets": [
-        "LongBench 平均得分 98.1，接近全缓存基线",
-        "解码吞吐较全缓存提升 4.1×，显存占用大幅下降"
+        "Setup: LongBench & RULER on Llama-3-8B / Qwen2.5-14B (single 80GB A100, 64K decoding)"
       ],
-      "figure": {"id": "F3", "panel": "b"},
-      "evidence": ["p6-s04", "p6-s05", "p6-s06"],
-      "numbers": [
-        {"value": "98%", "span_id": "p6-s04"},
-        {"value": "98.1", "table": "T2", "row": 3, "col": "Acc"},
+      "table": {"id": "T1", "highlight_row": "Ours"},
+      "metrics": [
+        {
+          "value": "98.2%",
+          "label": "Full-Cache Accuracy Retained",
+          "sub": "98.1 vs. 99.9 (+9.7 pts over H2O)",
+          "span_id": "p3-s02",
+          "attribution": "this_work",
+          "value_kind": "relative_retention"
+        },
         {
           "value": "4.1×",
+          "label": "64K Decoding Speedup",
+          "sub": "41.0 vs. 10.0 tok/s Full Cache",
+          "attribution": "this_work",
+          "value_kind": "speedup_ratio",
           "derivation": {
             "op": "ratio",
             "inputs": [
-              {"span_id": "p6-s05", "value": "41.0"},
-              {"span_id": "p6-s06", "value": "10.0"}
+              {"table": "T1", "row": 3, "col": "Throughput", "value": "41.0 tok/s"},
+              {"table": "T1", "row": 1, "col": "Throughput", "value": "10.0 tok/s"}
             ]
           }
         }
       ],
+      "takeaway": "Entropy-guided quotas recover 84% of H2O's accuracy drop while delivering 4.1× faster decoding.",
+      "evidence": ["p3-s01", "p3-s02", "p3-s03"],
+      "numbers": [
+        {"value": "98.1", "table": "T1", "row": 3, "col": "Acc", "attribution": "this_work", "value_kind": "absolute"},
+        {"value": "88.4", "table": "T1", "row": 2, "col": "Acc", "attribution": "baseline_prior_work", "value_kind": "absolute"}
+      ],
       "notes": {
-        "transition": "来看在公开长文本基准上的实测收益。",
-        "emphasis": "4.1 倍吞吐来自解码速度从 10.0 提升至 41.0 token/s，而非牺牲核心准确率。",
-        "conditions_and_limits": "加速比基于单卡 80GB GPU 64K 序列测得，短序列收益较小。",
+        "transition": "Now let us turn to the main empirical comparison against Full Cache and the H2O baseline.",
+        "emphasis": "Focus on the highlighted bottom row of Table 1 and the two cards on the right: at 20% cache, our method reaches 98.1 versus 88.4 for H2O, preserving 98.2% of full-cache quality while reaching 41.0 tokens per second.",
+        "conditions_and_limits": "Throughput ratio reflects 64K decoding on a single 80GB A100; shorter sequences yield more modest speedups.",
         "backup_qa": [
-          {"q": "更低预算（如 10%）下性能如何退化？", "span_id": "p7-s02"}
+          {"q": "How does performance degrade below 20% budget?", "a": "Accuracy remains stable down to 15% before multi-hop recall starts declining.", "span_id": "p3-s06"}
         ]
       }
     },
     {
       "slide_no": 5,
       "role": "limitation",
+      "covers": ["limitation"],
       "layout": "auto",
-      "claim_title": "极端随机检索与多轮动态改写场景下存在精度回落",
+      "claim_title": "Limitations: Rare Late-Turn Queries and Unverified Ultra-Sparse MoE",
       "bullets": [
-        "当关键事实仅在末轮被首次查询时，早期熵信号可能低估其重要性",
-        "当前评估覆盖 7B–70B 开源模型，尚未验证超稀疏 MoE 架构"
+        "Cold-Start Queries: Facts queried for the first time in late multi-turn dialogue can be under-scored during prefill",
+        "Architecture Scope: Validated on dense 8B–14B models; ultra-sparse MoE routing remains future work"
       ],
-      "evidence": ["p8-s03", "p8-s05"],
+      "evidence": ["p4-s02", "p4-s03"],
       "notes": {
-        "transition": "客观说明方法失效边界与后续改进空间。",
-        "emphasis": "指出低频突发检索是所有在线驱逐策略的共同难点。",
-        "conditions_and_limits": "结论限于论文实测模型规模与任务集。",
+        "transition": "Before concluding, I want to be explicit about where this approach reaches its boundaries.",
+        "emphasis": "Because budgets are anchored on prefill entropy, unexpected late-turn retrieval shifts are the hardest failure mode for any online eviction scheme.",
+        "conditions_and_limits": "All empirical claims are restricted to the tested dense Transformer architectures.",
         "backup_qa": []
       }
     },
     {
       "slide_no": 6,
       "role": "conclusion",
+      "covers": ["conclusion"],
       "layout": "auto",
-      "claim_title": "无训练熵引导缓存压缩为长上下文推理提供高性价比折中",
+      "claim_title": "Takeaway: Drop-In Training-Free KV Compression for Long Contexts",
       "bullets": [
-        "以 20% 缓存实现接近无损的精度与 4.1× 吞吐提升",
-        "无需微调即可直接部署到现有 Transformer 推理引擎"
+        "Quality-Speed Pareto: Retains 98.2% full-cache accuracy at 20% KV budget with 4.1× decoding speedup",
+        "Systems Ready: Zero weight updates and zero custom CUDA kernels for immediate deployment"
       ],
-      "evidence": ["p9-s01", "p9-s03"],
+      "takeaway": "Matching per-layer cache quotas to head entropy unlocks practical 64K–128K LLM serving today.",
+      "evidence": ["p4-s05", "p4-s06"],
       "numbers": [
-        {"value": "20%", "span_id": "p9-s01"}
+        {"value": "20%", "span_id": "p4-s05", "attribution": "this_work", "value_kind": "absolute"}
       ],
       "notes": {
-        "transition": "用两句话收束全文贡献与落地价值。",
-        "emphasis": "呼应开篇显存问题，强调即插即用的工程优势。",
-        "conditions_and_limits": "建议生产部署结合具体上下文分布校准预算下限。",
+        "transition": "To wrap up, let me leave you with two practical takeaways.",
+        "emphasis": "Aligning cache budgets with head-level entropy gives nearly lossless long-context accuracy without retraining overhead.",
+        "conditions_and_limits": "Production deployments should calibrate the budget floor to their workload's multi-hop retrieval density.",
         "backup_qa": []
       }
     }

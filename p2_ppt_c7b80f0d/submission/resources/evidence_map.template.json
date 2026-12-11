@@ -1,40 +1,75 @@
 {
   "_meta": {
     "name": "slide_evidence_map_template",
-    "version": "1.0.0",
-    "description": "Reusable per-slide evidence mapping schema. Every span_id in /app/output must be expanded into {span_id, source_page, quote}. Never use an ambiguous 'page' field."
+    "version": "3.0.0",
+    "description": "Reusable per-slide evidence mapping schema. Every span_id in /app/output is expanded into {span_id, source_file, source_page, quote} and verified against post-save PPTX read-back."
   },
   "case_id": "<case_id>",
-  "paper_file": "<source_pdf_filename>",
+  "build_id": "<build_id>",
+  "paper_file": "<primary_source_relpath>",
   "total_slides": 0,
   "slides": [
     {
       "slide_index": 1,
       "role": "title | problem | method | result | limitation | conclusion | section | references | backup",
-      "plan_status": "READY | AUTO_GENERATED | PLAN_PENDING",
-      "claim_title": "<one-sentence slide claim>",
+      "covers": ["result"],
+      "plan_status": "READY | AUTO_GENERATED | KEEP_UNCHANGED | PLAN_PENDING",
+      "claim_title": "<actual visible slide title read back from PPTX>",
+      "pptx_verified": true,
+      "visible_claims": [
+        {
+          "method": "<method_name>",
+          "attribution": "this_work | baseline_prior_work",
+          "metric": "<metric_name>",
+          "value": "<value_with_unit>",
+          "value_kind": "absolute | relative_retention | delta_pp | speedup_ratio",
+          "condition": "<benchmark / context / hardware>",
+          "comparator": "<baseline method and value>",
+          "source_ref": "T1 | p3-s02",
+          "source_evidence": {
+            "span_id": "p3-s02",
+            "source_file": "paper.pdf",
+            "source_page": 3,
+            "quote": "<exact sentence from spans.jsonl when source_ref is a span_id>"
+          }
+        }
+      ],
       "evidence": [
         {
           "span_id": "p1-s01",
+          "source_file": "paper.pdf",
           "source_page": 1,
+          "section": "Abstract",
           "quote": "<exact sentence from spans.jsonl>"
         }
       ],
       "figure": {
         "id": "F1",
         "panel": null,
-        "source_page": 1,
+        "panel_crop_mode": "full_figure | full_figure_with_panel_focus",
+        "source_file": "paper.pdf",
+        "source_page": 2,
         "caption": "<caption text>",
         "crop_confidence": "high | medium | low",
         "crop_path": "figs/F1.png"
       },
+      "table": {
+        "id": "T1",
+        "source_file": "paper.pdf",
+        "source_page": 3,
+        "headers": ["Method", "Budget", "Acc (%)", "Throughput"],
+        "row_count": 3
+      },
       "numbers": [
         {
-          "value": "98%",
+          "value": "98.2%",
+          "attribution": "this_work",
+          "value_kind": "relative_retention",
           "source_type": "span | table | derivation",
           "span": {
-            "span_id": "p6-s04",
-            "source_page": 6,
+            "span_id": "p1-s04",
+            "source_file": "paper.pdf",
+            "source_page": 1,
             "quote": "<exact sentence from spans.jsonl>"
           },
           "table_ref": null,
@@ -44,9 +79,11 @@
       "backup_qa": [
         {
           "q": "<anticipated reviewer question>",
+          "answer": "<concise direct answer>",
           "evidence": {
-            "span_id": "p9-s02",
-            "source_page": 9,
+            "span_id": "p4-s02",
+            "source_file": "paper.pdf",
+            "source_page": 4,
             "quote": "<exact sentence from spans.jsonl>"
           }
         }

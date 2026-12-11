@@ -1,0 +1,114 @@
+{
+  "_example_notice": "EXAMPLE ONLY (Example 2: Compact 4-Slide Lightning Talk using covers[]; Example 3: Stable-ID Targeted Starting-Deck Edit). Not a formal case answer.",
+  "example_2_short_4slide_talk": {
+    "description": "4-slide / 120-second lightning talk covering all 5 core narrative roles via covers[] without self-contradictory MISSING_CORE_ROLES.",
+    "slides": [
+      {
+        "slide_no": 1,
+        "role": "title",
+        "covers": ["title"],
+        "claim_title": "EntropyKV: Training-Free Adaptive KV Compression",
+        "highlights": ["20% Budget", "98.2% Retained", "4.1× Speedup"]
+      },
+      {
+        "slide_no": 2,
+        "role": "method",
+        "covers": ["problem", "method"],
+        "claim_title": "Prefill Attention Entropy Guides Per-Layer KV Quotas",
+        "bullets": [
+          "Problem: Static KV eviction drops middle-layer bridge tokens under 128K contexts",
+          "Method: Normalize per-head Shannon entropy at prefill (+2.8% latency) to size quotas"
+        ],
+        "figure": {"id": "F1"},
+        "evidence": ["p1-s03", "p2-s04"],
+        "numbers": [{"value": "2.8%", "span_id": "p2-s04", "attribution": "this_work", "value_kind": "absolute"}],
+        "notes": {
+          "transition": "In this two-minute lightning talk, let us pair the long-context memory bottleneck with our entropy-guided solution right away.",
+          "emphasis": "Uniform cache eviction breaks down at long context because middle-layer retrieval heads rely on sparse bridge tokens that look unremarkable under static scoring. By measuring normalized Shannon entropy across every head during prefill, we allocate larger token quotas automatically to high-dispersion layers while compressing redundant ones cleanly.",
+          "conditions_and_limits": "This profiling step runs once per prompt with minimal prefill overhead and requires no parameter updates or model fine-tuning on decoder-only Transformers.",
+          "backup_qa": []
+        }
+      },
+      {
+        "slide_no": 3,
+        "role": "result",
+        "covers": ["result"],
+        "claim_title": "Retains 98.2% Full-Cache Accuracy with 4.1× Throughput",
+        "table": {"id": "T1", "highlight_row": "EntropyKV"},
+        "metrics": [
+          {"value": "98.2%", "label": "Full-Cache Acc Retained", "sub": "98.1 vs 99.9", "span_id": "p3-s02", "attribution": "this_work", "value_kind": "relative_retention"}
+        ],
+        "evidence": ["p3-s02"],
+        "notes": {
+          "transition": "Turning directly to empirical performance, look at the highlighted row in Table 1 for our headline LongBench result.",
+          "emphasis": "Under an identical twenty-percent cache budget, EntropyKV holds nearly full-cache quality while outperforming static H2O by nearly ten points and accelerating decoding throughput more than fourfold. The KPI card distinguishes relative retention from raw accuracy so the comparison against the dense full-cache reference remains transparent.",
+          "conditions_and_limits": "Throughput measurements are scoped to single-GPU 80GB A100 decoding at 64K sequence length on dense 8B and 14B backbones.",
+          "backup_qa": []
+        }
+      },
+      {
+        "slide_no": 4,
+        "role": "conclusion",
+        "covers": ["limitation", "conclusion"],
+        "claim_title": "Drop-In Deployment Today; Late-Turn Shifts Remain Open",
+        "bullets": [
+          "Conclusion: Plug-and-play 4.1× speedup at 20% cache with zero retraining",
+          "Limitation: Rare late-turn queries and ultra-sparse MoE routing remain open work"
+        ],
+        "takeaway": "Entropy-proportional caching is ready for dense long-context serving.",
+        "evidence": ["p4-s02", "p4-s05"],
+        "notes": {
+          "transition": "To wrap up, let us summarize what practitioners can deploy immediately alongside the two boundaries that merit follow-up research.",
+          "emphasis": "Because layer budgets are computed from prefill statistics alone, teams can drop EntropyKV into existing serving stacks without retraining checkpoints. At the same time, abruptly shifting multi-turn topics can alter attention entropy mid-conversation, and extending the estimator to mixture-of-experts routing remains open work.",
+          "conditions_and_limits": "Current empirical validation covers dense 8B to 14B checkpoints; multi-turn refresh policies and MoE architectures are left for future study.",
+          "backup_qa": []
+        }
+      }
+    ]
+  },
+  "example_3_stable_id_targeted_edit": {
+    "description": "Targeted edit of a 3-slide starting deck: keep slide 256 untouched (preserving brand logo & original notes), delete middle slide 257 by omission, modify slide 258 in-place, and add a new native-table result slide.",
+    "slides": [
+      {
+        "slide_no": 1,
+        "action": "keep",
+        "source_slide_id": "256",
+        "role": "title",
+        "claim_title": "Existing Cover Slide (Preserved Untouched)"
+      },
+      {
+        "slide_no": 2,
+        "action": "modify",
+        "source_slide_id": "258",
+        "role": "method",
+        "covers": ["problem", "method"],
+        "claim_title": "Updated Method Overview Preserving Slide Logo",
+        "bullets": [
+          "Updated Mechanism: Per-head prefill entropy sizes layer budgets dynamically"
+        ],
+        "evidence": ["p2-s03"],
+        "notes": {
+          "transition": "This updated method slide replaces the outdated draft text while keeping the organization template intact.",
+          "emphasis": "Highlight the shift from uniform to entropy-guided allocation.",
+          "conditions_and_limits": "Zero parameter retraining required.",
+          "backup_qa": []
+        }
+      },
+      {
+        "slide_no": 3,
+        "action": "add",
+        "role": "result",
+        "covers": ["result", "limitation", "conclusion"],
+        "claim_title": "New Benchmark Results Table Added to Starting Deck",
+        "table": {"id": "T1", "highlight_row": "Ours"},
+        "evidence": ["p3-s02"],
+        "notes": {
+          "transition": "We appended this quantitative summary slide to anchor the updated deck.",
+          "emphasis": "Direct comparison shows clear gains over the static baseline.",
+          "conditions_and_limits": "Scoped to the single-GPU benchmark setting.",
+          "backup_qa": []
+        }
+      }
+    ]
+  }
+}
