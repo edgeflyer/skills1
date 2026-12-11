@@ -1,0 +1,95 @@
+{
+  "schema_version": "1.0",
+  "description": "Reusable 7-dimension template fidelity, batch consistency, and evidence traceability checklist for academic PPT adaptation.",
+  "audit_dimensions": [
+    {
+      "id": "master_inheritance",
+      "name": "Master & Theme True Inheritance",
+      "checks": [
+        "slideMaster XML SHA-256 unchanged from target template",
+        "theme XML SHA-256 unchanged from target template",
+        "OPC part and relationship chain intact",
+        "zero residual template example slides",
+        "content slides bind to real target slideLayout and placeholders"
+      ]
+    },
+    {
+      "id": "batch_consistency",
+      "name": "Whole-Deck Batch Consistency (Slides 1..N)",
+      "checks": [
+        "content slide title position jitter <= 2.0 mm",
+        "consistent Latin and CJK font pairing across all slides",
+        "consistent footer preservation and slide numbering across content slides",
+        "typography hierarchy satisfied (body >= 12pt, title - body >= 6pt)",
+        "zero cy=0 collapsed placeholder geometries"
+      ]
+    },
+    {
+      "id": "contrast_and_decorations",
+      "name": "WCAG 2.1 Contrast & Master Decoration Clearance",
+      "checks": [
+        "body text contrast >= 4.5:1 against effective canvas or card fill",
+        "title and table header contrast >= 3.0:1 against effective background",
+        "zero overlap between slide content/figures and master logos/header/footer bars",
+        "zero hardcoded RGB colors breaking theme linkage"
+      ]
+    },
+    {
+      "id": "figure_and_table_adaptation",
+      "name": "Figure Zero-Distortion & Reference Integrity",
+      "checks": [
+        "rendered image aspect distortion <= 2% vs native pixel dimensions",
+        "figure and table numbering matches source paper or source deck",
+        "native editable OOXML tables (<a:tbl>) preserved without silent row/col loss"
+      ]
+    },
+    {
+      "id": "content_fidelity_and_evidence",
+      "name": "Content Fidelity, Dimensional Units & Evidence Map",
+      "checks": [
+        "Mode A zero source content loss across slides 1..N (titles, tables, images, notes)",
+        "every claim and backup_qa span_id expanded with source_file, source_page >= 1, and verbatim quote",
+        "dimensional unit conversions verified (e.g., 20 ms == 0.02 s) and illegal derivations blocked"
+      ]
+    },
+    {
+      "id": "export_rendering",
+      "name": "PDF/PNG Export Rendering Fidelity",
+      "checks": [
+        "PDF page count equals PPTX slide count",
+        "zero blank pages in exported PDF",
+        "titles, body text, and table key cells visible in rendered PDF text layer",
+        "zero Type 3 bitmap font fallback and no unmapped font distortion",
+        "zero out-of-bounds clipping or severe text-image overlap"
+      ]
+    },
+    {
+      "id": "notes_storyline_and_contract",
+      "name": "Speaker Notes, Storyline & Output Contract",
+      "checks": [
+        "notes vs slide n-gram overlap <= 0.35",
+        "estimated speaking duration within [0.55x, 1.10x] target duration when specified",
+        "required output_contract paths and JSON Schema constraints strictly satisfied"
+      ]
+    }
+  ],
+  "adaptation_report_slide_fields": [
+    "slide_index",
+    "role",
+    "source_slide_index",
+    "layout_name",
+    "title_placeholder_idx",
+    "title_font_pt",
+    "body_font_pt",
+    "overflow_action",
+    "min_color_contrast",
+    "max_image_aspect_distortion",
+    "master_decoration_clear"
+  ],
+  "evidence_entry_fields": [
+    "span_id",
+    "source_file",
+    "source_page",
+    "quote"
+  ]
+}

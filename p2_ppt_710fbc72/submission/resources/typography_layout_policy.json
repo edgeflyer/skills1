@@ -1,0 +1,109 @@
+{
+  "schema_version": "1.0",
+  "description": "Reusable typography ladder, margin, canvas, WCAG 2.1 contrast, and overflow governance policy for academic PPT template adaptation.",
+  "canvases": {
+    "16:9": {
+      "nominal_width_in": 13.333,
+      "nominal_height_in": 7.5,
+      "min_aspect": 1.55,
+      "margins_in": {
+        "left": 0.55,
+        "right": 0.55,
+        "top": 0.45,
+        "bottom": 0.52
+      },
+      "title_pt": {
+        "cover_min": 28.0,
+        "cover_max": 38.0,
+        "content_min": 22.0,
+        "content_target": 26.0,
+        "content_max": 30.0
+      },
+      "body_pt": {
+        "min": 13.0,
+        "floor_hard": 12.0,
+        "target": 16.0,
+        "max": 18.0
+      },
+      "table_pt": {
+        "min": 11.5,
+        "floor_hard": 11.0,
+        "target": 13.0,
+        "max": 14.0
+      },
+      "caption_pt": {
+        "min": 10.5,
+        "target": 11.5
+      }
+    },
+    "4:3": {
+      "nominal_width_in": 10.0,
+      "nominal_height_in": 7.5,
+      "max_aspect": 1.55,
+      "margins_in": {
+        "left": 0.48,
+        "right": 0.48,
+        "top": 0.42,
+        "bottom": 0.50
+      },
+      "title_pt": {
+        "cover_min": 26.0,
+        "cover_max": 34.0,
+        "content_min": 20.0,
+        "content_target": 24.0,
+        "content_max": 28.0
+      },
+      "body_pt": {
+        "min": 12.5,
+        "floor_hard": 12.0,
+        "target": 15.0,
+        "max": 17.0
+      },
+      "table_pt": {
+        "min": 11.0,
+        "floor_hard": 11.0,
+        "target": 12.5,
+        "max": 13.5
+      },
+      "caption_pt": {
+        "min": 10.0,
+        "target": 11.0
+      }
+    }
+  },
+  "hierarchy": {
+    "min_title_body_delta_pt": 6.0,
+    "allow_title_ellipsis_truncation": false,
+    "max_title_lines": 2,
+    "line_spacing": 1.18,
+    "bullet_space_after_pt": 6.0
+  },
+  "wcag_2_1": {
+    "normal_text_min_contrast": 4.5,
+    "large_text_or_header_min_contrast": 3.0,
+    "dark_bg_luminance_threshold": 0.42
+  },
+  "visual_adaptation": {
+    "wide_figure_aspect_threshold": 1.8,
+    "max_image_aspect_distortion_ratio": 0.02,
+    "max_title_jitter_mm": 2.0,
+    "decoration_clearance_in": 0.10,
+    "max_notes_verbatim_overlap": 0.35,
+    "speech_duration_min_ratio": 0.55,
+    "speech_duration_max_ratio": 1.10
+  },
+  "overflow_actions": [
+    "none",
+    "reduce_level",
+    "shorten",
+    "split_page"
+  ],
+  "metric_compatible_fonts": {
+    "Calibri": ["Carlito", "Liberation Sans", "DejaVu Sans"],
+    "Cambria": ["Caladea", "Liberation Serif", "DejaVu Serif"],
+    "Arial": ["Liberation Sans", "Arimo", "DejaVu Sans"],
+    "Times New Roman": ["Liberation Serif", "Tinos", "DejaVu Serif"],
+    "Courier New": ["Liberation Mono", "Cousine", "DejaVu Sans Mono"],
+    "Helvetica": ["Liberation Sans", "Arimo", "DejaVu Sans"]
+  }
+}

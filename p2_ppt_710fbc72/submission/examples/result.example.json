@@ -1,0 +1,45 @@
+{
+  "_comment": "ILLUSTRATIVE EXAMPLE ONLY — synthetic result.json structure produced by finish.py.",
+  "case_id": "example-template-adapt-01",
+  "status": "completed",
+  "mode": "migrate",
+  "pptx_path": "presentation.pptx",
+  "pdf_path": "presentation.pdf",
+  "slide_count": 4,
+  "artifacts": {
+    "pptx": "presentation.pptx",
+    "pdf": "presentation.pdf",
+    "previews": [
+      "previews/slide_01.png",
+      "previews/slide_02.png",
+      "previews/slide_03.png",
+      "previews/slide_04.png"
+    ],
+    "template_contract": "template_contract.json",
+    "adaptation_report": "adaptation_report.json",
+    "template_fidelity_audit": "template_fidelity_audit.json",
+    "evidence_map": "evidence_map.json",
+    "migration_diff": "migration_diff.json"
+  },
+  "sources": [
+    "target_template.pptx",
+    "source_deck.pptx"
+  ],
+  "evidence_map": "evidence_map.json",
+  "template_fidelity": {
+    "master_sha256_match": true,
+    "theme_sha256_match": true,
+    "title_jitter_mm": 0.0,
+    "max_image_aspect_distortion": 0.001,
+    "decoration_collisions": 0,
+    "wcag_contrast_failures": 0,
+    "pdf_rendered": true,
+    "png_rendered": true
+  },
+  "uncertainty": [],
+  "change_records": [
+    {"stage": "prepare", "build_id": "example0001", "template": "target_template.pptx"},
+    {"stage": "build", "backend": "python-pptx", "slides": 4, "pptx": "presentation.pptx"},
+    {"stage": "finish", "status": "completed", "pdf_rendered": true, "png_rendered": true}
+  ]
+}

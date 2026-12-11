@@ -1,0 +1,96 @@
+{
+  "_comment": "ILLUSTRATIVE EXAMPLE ONLY — synthetic plan demonstrating Mode A migration fields and Mode B paper-to-template features (KPI cards, native table, takeaway strip, derivations, backup_qa).",
+  "short_title": "Example Academic Adaptation",
+  "slides": [
+    {
+      "role": "title",
+      "source_slide_index": 1,
+      "eyebrow": "Illustrative Conference Oral · 180s",
+      "title": "Adaptive Layout Compilation for Reproducible Scientific Presentations",
+      "subtitle": "Alice Zhang, Bob Chen\nExample Research Institute · 2026",
+      "highlights": [
+        "Master Fidelity: Zero-tamper slideMaster and theme inheritance",
+        "Zero Distortion: Aspect-locked figure placement across 4:3 and 16:9",
+        "Verifiable Audit: Automated 7-dimension OOXML and PDF checks"
+      ],
+      "span_ids": ["p1-s1"],
+      "notes": "Welcome everyone. Today I will show how template-aware layout compilation preserves master inheritance and evidence traceability across full academic decks."
+    },
+    {
+      "role": "problem",
+      "covers": ["problem", "method"],
+      "source_slide_index": 2,
+      "title": "Why Naive Slide Migration Breaks Template Consistency",
+      "figures": [
+        {
+          "id": "F1",
+          "caption": "Fig. 1: Illustrative wide architecture diagram (aspect >= 1.8 triggers top-bottom split)."
+        }
+      ],
+      "bullets": [
+        "Broken Inheritance: Copying raw text into unstyled boxes breaks master linkage.",
+        "Decoration Overlap: Unchecked coordinates collide with university logos and footers.",
+        "Visual Drift: Stretching charts and shrinking fonts below 10pt hurts readability."
+      ],
+      "takeaway": "Key Insight: Extracting safe_content_box_in and theme schemeClr roles eliminates drift.",
+      "span_ids": ["p1-s3", "p2-s2"],
+      "notes": "Most automated tools only fix the first two slides and ignore master logos or dark-theme contrast, forcing manual rework before a talk."
+    },
+    {
+      "role": "result",
+      "source_slide_index": 3,
+      "title": "Quantitative Results: Accuracy and Latency Improvements",
+      "metrics": [
+        {"label": "Fidelity Pass", "value": "100%", "delta": "+38 pp"},
+        {"label": "Inference Latency", "value": "20 ms", "delta": "0.02 s"}
+      ],
+      "tables": [
+        {
+          "table_id": "T1",
+          "headers": ["Method", "Accuracy (%)", "Latency (ms)"],
+          "rows": [
+            ["Baseline", "88.1", "40"],
+            ["Ours", "94.2", "20"]
+          ],
+          "highlight_row": 1
+        }
+      ],
+      "bullets": [
+        "Speedup: Latency improves 2.0x from 40 ms to 20 ms while gaining 6.1 pp accuracy."
+      ],
+      "takeaway": "Takeaway: Higher fidelity with half the runtime overhead.",
+      "span_ids": ["p3-s1", "p3-s2"],
+      "derivations": [
+        {
+          "op": "ratio",
+          "inputs": [
+            {"value": "40 ms", "span_id": "p3-s1"},
+            {"value": "20 ms", "span_id": "p3-s2"}
+          ],
+          "result": "2.0x"
+        }
+      ],
+      "notes": "Comparing the two rows shows a clean two-fold latency reduction alongside a six-point accuracy gain, verified directly against Table 1."
+    },
+    {
+      "role": "conclusion",
+      "covers": ["limitation", "conclusion"],
+      "source_slide_index": 4,
+      "title": "Limitations and Reproducible Takeaway",
+      "bullets": [
+        "Limitation: Proprietary SmartArt diagrams require text-summary fallback.",
+        "Reproducibility: Every output bundles template_contract.json and template_fidelity_audit.json."
+      ],
+      "takeaway": "Summary: Template-aware adaptation delivers editable, audit-verified decks.",
+      "span_ids": ["p4-s1", "p4-s4"],
+      "notes": "While legacy SmartArt remains a boundary case, every standard slide element migrates losslessly with a reproducible audit trail."
+    }
+  ],
+  "backup_qa": [
+    {
+      "question": "Does it work without python-pptx installed?",
+      "answer": "Yes, it automatically switches to the pure-stdlib OOXML backend.",
+      "span_ids": ["p4-s4"]
+    }
+  ]
+}

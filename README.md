@@ -8,3 +8,7 @@
   - 入口定义：[`p2_ppt_c7b80f0d/submission/SKILL.md`](./p2_ppt_c7b80f0d/submission/SKILL.md)
   - 作品说明：[`p2_ppt_c7b80f0d/submission/SUBMISSION.md`](./p2_ppt_c7b80f0d/submission/SUBMISSION.md)
   - 使用文档：[`p2_ppt_c7b80f0d/submission/README.md`](./p2_ppt_c7b80f0d/submission/README.md)
+- **第 9 题 `ppt-710fbc72`（学术 PPT 模板与格式适配）**：[`p2_ppt_710fbc72/submission/`](./p2_ppt_710fbc72/submission/)
+  - 入口定义：[`p2_ppt_710fbc72/submission/SKILL.md`](./p2_ppt_710fbc72/submission/SKILL.md)
+  - 作品说明：[`p2_ppt_710fbc72/submission/SUBMISSION.md`](./p2_ppt_710fbc72/submission/SUBMISSION.md)
+  - 使用文档：[`p2_ppt_710fbc72/submission/README.md`](./p2_ppt_710fbc72/submission/README.md)
