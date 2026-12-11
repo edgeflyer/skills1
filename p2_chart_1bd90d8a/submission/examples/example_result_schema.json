@@ -1,0 +1,1061 @@
+{
+ "_示例": "示例：JSON-Schema 形式 contract（additionalProperties=false）的真实输出（本地测试 case4）：result.json 只含 contract 字段并通过 schema 校验；case_status、verification、annotation_checklist 等完整细节在 result_full.json 和 verification.json",
+ "output_contract": {
+  "type": "object",
+  "required": [
+   "case_id",
+   "status",
+   "figure_svg",
+   "figure_pdf",
+   "figure_png",
+   "mark_map",
+   "issues"
+  ],
+  "properties": {
+   "case_id": {
+    "type": "string"
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "success",
+     "partial",
+     "failed"
+    ]
+   },
+   "figure_svg": {
+    "type": "string"
+   },
+   "figure_pdf": {
+    "type": "string"
+   },
+   "figure_png": {
+    "type": "string"
+   },
+   "mark_map": {
+    "type": "string"
+   },
+   "issues": {
+    "type": "array"
+   }
+  },
+  "additionalProperties": false
+ },
+ "result.json": {
+  "case_id": "demo-c4-schema",
+  "status": "done",
+  "artifacts": {
+   "pdf": {
+    "path": "figure03.pdf",
+    "fonts": [
+     {
+      "name": "HJLAVE+ArialMT",
+      "type": "CID TrueType",
+      "encoding": "Identity-H",
+      "embedded": true,
+      "subset": true,
+      "tool": "pdffonts"
+     }
+    ],
+    "all_embedded": true,
+    "type3_fonts": [],
+    "page_size_mm": [
+     89.0,
+     60.0
+    ],
+    "labels_extractable_fraction": 1.0,
+    "vector": true,
+    "embedded_images": 0,
+    "vector_paths": 42
+   },
+   "png": {
+    "path": "figure03.png",
+    "ok": true,
+    "width_px": 2102,
+    "height_px": 1417,
+    "bit_depth": 8,
+    "color_type": "RGBA",
+    "dpi": 600.0,
+    "srgb_chunk": false,
+    "expected_px": [
+     2102,
+     1417
+    ],
+    "expected_dpi": 600,
+    "color_space": "untagged 8-bit RGBA (matplotlib writes sRGB values; no sRGB/iCCP chunk)"
+   },
+   "svg": {
+    "path": "figure03.svg",
+    "text_elements": 10,
+    "bytes": 17000,
+    "opens": {
+     "opened_with": "pymupdf",
+     "ok": true,
+     "nonwhite_fraction": 0.2023
+    },
+    "text_as_text": true,
+    "marks_tagged": "31/31"
+   }
+  },
+  "provenance_map": "mark_map.json",
+  "export_checks": {
+   "svg_reverse_read": {
+    "checked": 35,
+    "passed": 35,
+    "max_abs_err": 3.9456345746202715e-07,
+    "max_err_fraction_of_axis_span": 4.932043218275339e-09,
+    "tolerance": "0.2% of the tick span (colour LUT step for heatmaps)",
+    "category_checks": 4,
+    "category_ok": 4,
+    "axis_fits": {
+     "b": {
+      "y": {
+       "a": -0.695266,
+       "b": 110.206196,
+       "resid": 0.0,
+       "span": 80.0,
+       "n_ticks": 5,
+       "log": false
+      },
+      "x": null
+     }
+    },
+    "fails": [],
+    "sample": [
+     {
+      "id": "m-b-wt-day-0-bar",
+      "role": "bar",
+      "svg": 13.181666621735104,
+      "expected": 13.181666666666667,
+      "abs_err": 4.493156247065144e-08,
+      "ok": true,
+      "base_read": 1.390531991773969e-07,
+      "base_expected": 0.0
+     },
+     {
+      "id": "m-b-wt-day-0-err:lo",
+      "role": "errorbar",
+      "svg": 11.852152036801684,
+      "expected": 11.852151926453365,
+      "abs_err": 1.1034831892686725e-07,
+      "ok": true
+     },
+     {
+      "id": "m-b-wt-day-0-err:hi",
+      "role": "errorbar",
+      "svg": 14.511181484774923,
+      "expected": 14.511181406879968,
+      "abs_err": 7.789495448662365e-08,
+      "ok": true
+     },
+     {
+      "id": "m-b-wt-day-0-pt1",
+      "role": "point",
+      "svg": 11.710000040151598,
+      "expected": 11.71,
+      "abs_err": 4.015159760228926e-08,
+      "ok": true
+     },
+     {
+      "id": "m-b-wt-day-0-pt2",
+      "role": "point",
+      "svg": 18.559999655148076,
+      "expected": 18.56,
+      "abs_err": 3.4485192301758616e-07,
+      "ok": true
+     },
+     {
+      "id": "m-b-wt-day-0-pt3",
+      "role": "point",
+      "svg": 9.290000255336423,
+      "expected": 9.29,
+      "abs_err": 2.5533642400432655e-07,
+      "ok": true
+     }
+    ]
+   },
+   "source_reread": {
+    "cells_reread": 69,
+    "aggregates_recomputed": 8,
+    "fails": []
+   },
+   "legend": {
+    "entries": [
+     {
+      "panel": "b",
+      "entry": 1,
+      "legend_text": "WT",
+      "series": "WT",
+      "legend_color": "#0072b2",
+      "mark_colors": [
+       "#0072b2"
+      ],
+      "ok": true
+     },
+     {
+      "panel": "b",
+      "entry": 2,
+      "legend_text": "Il6-KO",
+      "series": "Il6-KO",
+      "legend_color": "#d55e00",
+      "mark_colors": [
+       "#d55e00"
+      ],
+      "ok": true
+     }
+    ],
+    "fails": []
+   },
+   "entities": {
+    "verified_tokens": 6,
+    "errors": [],
+    "not_in_sources": []
+   },
+   "layout": {
+    "text_items": 10,
+    "clipped": [],
+    "overlaps": [],
+    "legend_over_data": [],
+    "column_left_edges_misaligned": {},
+    "font_sizes_pt": [
+     7.0
+    ]
+   },
+   "colorblind": {
+    "n_colors": 2,
+    "min_delta_e_by_vision": {
+     "protan": 91.9,
+     "deutan": 108.4,
+     "tritan": 101.6,
+     "normal": 114.6
+    },
+    "min_delta_e": 91.9,
+    "ok": true
+   },
+   "rerun": {
+    "ok": true,
+    "svg_sha256": "3a0da8ac07782f7cefec8b0c8c2cd5e4caa3b6872039fdaf078525b5f45c4bf5",
+    "rerun_svg_sha256": "3a0da8ac07782f7cefec8b0c8c2cd5e4caa3b6872039fdaf078525b5f45c4bf5",
+    "seconds": 1.8,
+    "command": "python3 source/make_figure.py <outdir>"
+   },
+   "annotation": [
+    {
+     "code": "N_CAPTION_MISMATCH",
+     "detail": "source n values [5, 6]; caption mentions n = [6]"
+    }
+   ]
+  },
+  "reviewer_notes": [
+   {
+    "key": "manual_edits",
+    "value": "none - every change is scripted and listed in changes"
+   },
+   {
+    "key": "needs_human_confirmation",
+    "value": [
+     {
+      "code": "MISSING_VALUES_EXCLUDED",
+      "where": "m-b-il6-ko-day-3",
+      "detail": [
+       "E8=n.d."
+      ]
+     },
+     {
+      "code": "N_CAPTION_MISMATCH",
+      "detail": "source n values [5, 6]; caption mentions n = [6]"
+     },
+     {
+      "code": "SIG_OMITTED_COMPARISON_UNSTATED",
+      "where": "b",
+      "detail": "'**' WT|Day 3 vs Il6-KO|Day 3 not drawn: the cited text does not name ['WT', 'Il6-KO']; confirm the compared groups with the authors"
+     }
+    ]
+   },
+   {
+    "key": "scientific_judgement",
+    "value": "statistics are taken as given by the source; the skill does not re-test significance"
+   }
+  ],
+  "material_status": {
+   "state": "ok",
+   "rule": "failed: no readable data table; partial: a table/PDF could not be read fully or no paper PDF; ok otherwise",
+   "evidence": {
+    "tables_readable": 3,
+    "tables_unreadable": [],
+    "pdfs": 1,
+    "pdf_issues": [],
+    "existing_figures": [],
+    "raster_only_figures": []
+   }
+  },
+  "case_status": {
+   "state": "complete",
+   "unfilled": [],
+   "missing_information": [
+    {
+     "field": "MISSING_VALUES_EXCLUDED",
+     "reason": "not_in_source",
+     "detail": "['E8=n.d.']"
+    }
+   ],
+   "hard_fails": [],
+   "rule": "complete only when every hard check passed, all contract fields are filled and the schema validates; blocked when the material itself cannot support the figure; the skeleton starts as incomplete"
+  },
+  "verification": [
+   {
+    "check": "contract_fields_present",
+    "status": "pass",
+    "evidence": {
+     "unfilled": [],
+     "schema_errors": []
+    },
+    "files": [
+     "result.json"
+    ]
+   },
+   {
+    "check": "values_match_source",
+    "status": "pass",
+    "evidence": {
+     "svg_reverse_read": "35/35 marks, max abs err 3.9456345746202715e-07",
+     "source_cells_reread": 69,
+     "aggregates_recomputed": 8
+    },
+    "files": [
+     "mark_map.json",
+     "data_to_marks.json",
+     "mark_map.csv"
+    ]
+   },
+   {
+    "check": "legend_matches_series",
+    "status": "pass",
+    "evidence": {
+     "legend": [
+      {
+       "panel": "b",
+       "legend": {
+        "status": "pass",
+        "series": [
+         "WT",
+         "Il6-KO"
+        ],
+        "legend_entries": [
+         "WT",
+         "Il6-KO"
+        ],
+        "count_match": true
+       }
+      }
+     ]
+    },
+    "files": [
+     "figure03.svg"
+    ]
+   },
+   {
+    "check": "units_and_magnitude",
+    "status": "pass",
+    "evidence": {
+     "units": [
+      {
+       "panel": "b",
+       "unit": {
+        "status": "pass",
+        "y_unit": "pg/mL",
+        "x_unit": null,
+        "conversions": []
+       },
+       "magnitude": {
+        "status": "pass",
+        "data_range": [
+         8.571667,
+         82.715
+        ],
+        "scale": "linear"
+       }
+      }
+     ]
+    },
+    "files": [
+     "figure03.svg"
+    ]
+   },
+   {
+    "check": "annotations_sourced",
+    "status": "warn",
+    "evidence": {
+     "annotations": [
+      {
+       "panel": "b",
+       "error_bars": {
+        "status": "pass",
+        "drawn": "SEM",
+        "caption_states": [
+         "sem"
+        ]
+       },
+       "significance": {
+        "status": "warn",
+        "drawn": [],
+        "omitted": [
+         "'**' WT|Day 3 vs Il6-KO|Day 3 not drawn: the cited text does not name ['WT', 'Il6-KO']; confirm the compared groups with the authors"
+        ]
+       },
+       "sample_size": {
+        "status": "warn",
+        "n": {
+         "WT|Day 0": 6,
+         "WT|Day 3": 6,
+         "Il6-KO|Day 0": 6,
+         "Il6-KO|Day 3": 5
+        },
+        "in_caption": true
+       }
+      }
+     ]
+    },
+    "files": [
+     "figure03.svg",
+     "verification.json"
+    ]
+   },
+   {
+    "check": "exports_verified",
+    "status": "pass",
+    "evidence": {
+     "pdf": {
+      "all_embedded": true,
+      "type3_fonts": [],
+      "page_size_mm": [
+       89.0,
+       60.0
+      ],
+      "labels_extractable_fraction": 1.0,
+      "vector": true,
+      "embedded_images": 0,
+      "vector_paths": 42
+     },
+     "pdf_fonts": [
+      "HJLAVE+ArialMT (CID TrueType, embedded=True)"
+     ],
+     "png": {
+      "width_px": 2102,
+      "height_px": 1417,
+      "dpi": 600.0,
+      "color_space": "untagged 8-bit RGBA (matplotlib writes sRGB values; no sRGB/iCCP chunk)"
+     }
+    },
+    "files": [
+     "figure03.svg",
+     "figure03.pdf",
+     "figure03.png"
+    ]
+   },
+   {
+    "check": "rerun_identical",
+    "status": "pass",
+    "evidence": {
+     "svg_sha256": "3a0da8ac07782f7cefec8b0c8c2cd5e4caa3b6872039fdaf078525b5f45c4bf5",
+     "rerun_svg_sha256": "3a0da8ac07782f7cefec8b0c8c2cd5e4caa3b6872039fdaf078525b5f45c4bf5",
+     "command": "python3 source/make_figure.py <outdir>"
+    },
+    "files": [
+     "source/make_figure.py"
+    ]
+   },
+   {
+    "check": "limitations_declared",
+    "status": "pass",
+    "evidence": {
+     "material_missing": [
+      "MISSING_VALUES_EXCLUDED"
+     ],
+     "undeterminable": [
+      "N_CAPTION_MISMATCH",
+      "SIG_OMITTED_COMPARISON_UNSTATED"
+     ],
+     "runtime_failure": []
+    },
+    "files": [
+     "result.json"
+    ]
+   }
+  ],
+  "annotation_checklist": [
+   {
+    "panel": "b",
+    "type": "bar",
+    "axis_labels": {
+     "status": "pass",
+     "y": "Serum IL-6 (pg/mL)",
+     "x": "categories ['Day 0', 'Day 3']"
+    },
+    "unit": {
+     "status": "pass",
+     "y_unit": "pg/mL",
+     "x_unit": null,
+     "conversions": []
+    },
+    "magnitude": {
+     "status": "pass",
+     "data_range": [
+      8.571667,
+      82.715
+     ],
+     "scale": "linear"
+    },
+    "legend": {
+     "status": "pass",
+     "series": [
+      "WT",
+      "Il6-KO"
+     ],
+     "legend_entries": [
+      "WT",
+      "Il6-KO"
+     ],
+     "count_match": true
+    },
+    "error_bars": {
+     "status": "pass",
+     "drawn": "SEM",
+     "caption_states": [
+      "sem"
+     ]
+    },
+    "significance": {
+     "status": "warn",
+     "drawn": [],
+     "omitted": [
+      "'**' WT|Day 3 vs Il6-KO|Day 3 not drawn: the cited text does not name ['WT', 'Il6-KO']; confirm the compared groups with the authors"
+     ]
+    },
+    "sample_size": {
+     "status": "warn",
+     "n": {
+      "WT|Day 0": 6,
+      "WT|Day 3": 6,
+      "Il6-KO|Day 0": 6,
+      "Il6-KO|Day 3": 5
+     },
+     "in_caption": true
+    },
+    "status": "warn"
+   }
+  ],
+  "status_detail": {
+   "internal": "complete",
+   "final": false,
+   "hard_fails": [],
+   "soft_warnings": [
+    {
+     "code": "MISSING_VALUES_EXCLUDED",
+     "where": "m-b-il6-ko-day-3",
+     "detail": [
+      "E8=n.d."
+     ]
+    },
+    {
+     "code": "N_CAPTION_MISMATCH",
+     "detail": "source n values [5, 6]; caption mentions n = [6]"
+    },
+    {
+     "code": "SIG_OMITTED_COMPARISON_UNSTATED",
+     "where": "b",
+     "detail": "'**' WT|Day 3 vs Il6-KO|Day 3 not drawn: the cited text does not name ['WT', 'Il6-KO']; confirm the compared groups with the authors"
+    }
+   ],
+   "contract_status_conflict": null,
+   "rule": "complete only when there is no hard failure and SVG+PDF+PNG exist; soft warnings are reported but do not block"
+  },
+  "summary": "1-panel figure 'figure03' (bar); 31 SVG marks bound to 23 source cells; reverse-read 35/35 ok; style nature; 2102x1417 px @ 600 dpi; rerun identical=True",
+  "checkpoints": {
+   "scientific_entities": {
+    "status": "pass",
+    "evidence": {
+     "verified_tokens": 6,
+     "errors": [],
+     "not_in_sources": []
+    }
+   },
+   "spatial_relations": {
+    "status": "pass",
+    "evidence": {
+     "clipped": [],
+     "overlaps": [],
+     "legend_over_data": [],
+     "misaligned_columns": {},
+     "category_placement_ok": "4/4"
+    }
+   },
+   "data_encoding": {
+    "status": "pass",
+    "evidence": {
+     "svg_reverse_read": "35/35 marks within tolerance (max abs err 3.95e-07)",
+     "source_cells_reread": 69,
+     "aggregates_recomputed": 8
+    }
+   },
+   "legend_and_annotation": {
+    "status": "warn",
+    "evidence": {
+     "legend_entries": [
+      {
+       "panel": "b",
+       "entry": 1,
+       "legend_text": "WT",
+       "series": "WT",
+       "legend_color": "#0072b2",
+       "mark_colors": [
+        "#0072b2"
+       ],
+       "ok": true
+      },
+      {
+       "panel": "b",
+       "entry": 2,
+       "legend_text": "Il6-KO",
+       "series": "Il6-KO",
+       "legend_color": "#d55e00",
+       "mark_colors": [
+        "#d55e00"
+       ],
+       "ok": true
+      }
+     ],
+     "issues": [
+      {
+       "code": "N_CAPTION_MISMATCH",
+       "detail": "source n values [5, 6]; caption mentions n = [6]"
+      }
+     ]
+    }
+   },
+   "editable_source": {
+    "status": "pass",
+    "evidence": {
+     "svg_text_elements": 10,
+     "marks_tagged": {
+      "tagged": 31,
+      "expected": 31
+     },
+     "rerun": {
+      "ok": true,
+      "svg_sha256": "3a0da8ac07782f7cefec8b0c8c2cd5e4caa3b6872039fdaf078525b5f45c4bf5",
+      "rerun_svg_sha256": "3a0da8ac07782f7cefec8b0c8c2cd5e4caa3b6872039fdaf078525b5f45c4bf5",
+      "seconds": 1.8,
+      "command": "python3 source/make_figure.py <outdir>"
+     }
+    }
+   },
+   "export_format": {
+    "status": "pass",
+    "evidence": {
+     "pdf": {
+      "all_embedded": true,
+      "type3_fonts": [],
+      "page_size_mm": [
+       89.0,
+       60.0
+      ],
+      "labels_extractable_fraction": 1.0,
+      "vector": true,
+      "embedded_images": 0,
+      "vector_paths": 42
+     },
+     "pdf_fonts": [
+      "HJLAVE+ArialMT (CID TrueType, embedded=True)"
+     ],
+     "png": {
+      "ok": true,
+      "width_px": 2102,
+      "height_px": 1417,
+      "bit_depth": 8,
+      "color_type": "RGBA",
+      "dpi": 600.0,
+      "srgb_chunk": false,
+      "expected_px": [
+       2102,
+       1417
+      ],
+      "expected_dpi": 600,
+      "color_space": "untagged 8-bit RGBA (matplotlib writes sRGB values; no sRGB/iCCP chunk)"
+     },
+     "colorblind": {
+      "n_colors": 2,
+      "min_delta_e_by_vision": {
+       "protan": 91.9,
+       "deutan": 108.4,
+       "tritan": 101.6,
+       "normal": 114.6
+      },
+      "min_delta_e": 91.9,
+      "ok": true
+     }
+    }
+   }
+  },
+  "deliverables": {
+   "editable_source": {
+    "svg": "figure03.svg",
+    "format": "SVG 1.1, text kept as <text> (svg.fonttype=none)",
+    "layers": "one <g> per panel (ax-<panel>), per data mark (m-<panel>-<series>-<category>-bar/-err/-ptN), legend (legend-<panel>), labels (xlabel-/ylabel-/panel-label-)",
+    "text_elements": 10,
+    "marks_tagged": "31/31",
+    "per_mark_attributes": [
+     "id",
+     "data-src",
+     "data-value",
+     "data-lo",
+     "data-hi",
+     "data-n",
+     "data-series",
+     "data-category",
+     "data-unit"
+    ],
+    "reproduce_script": "source/make_figure.py",
+    "spec": "source/chart_spec.json"
+   },
+   "exports": {
+    "pdf": {
+     "path": "figure03.pdf",
+     "fonts": [
+      {
+       "name": "HJLAVE+ArialMT",
+       "type": "CID TrueType",
+       "encoding": "Identity-H",
+       "embedded": true,
+       "subset": true,
+       "tool": "pdffonts"
+      }
+     ],
+     "all_embedded": true,
+     "type3_fonts": [],
+     "page_size_mm": [
+      89.0,
+      60.0
+     ],
+     "labels_extractable_fraction": 1.0,
+     "vector": true,
+     "embedded_images": 0,
+     "vector_paths": 42
+    },
+    "png": {
+     "path": "figure03.png",
+     "ok": true,
+     "width_px": 2102,
+     "height_px": 1417,
+     "bit_depth": 8,
+     "color_type": "RGBA",
+     "dpi": 600.0,
+     "srgb_chunk": false,
+     "expected_px": [
+      2102,
+      1417
+     ],
+     "expected_dpi": 600,
+     "color_space": "untagged 8-bit RGBA (matplotlib writes sRGB values; no sRGB/iCCP chunk)"
+    },
+    "svg": {
+     "path": "figure03.svg",
+     "text_elements": 10,
+     "bytes": 17000,
+     "opens": {
+      "opened_with": "pymupdf",
+      "ok": true,
+      "nonwhite_fraction": 0.2023
+     },
+     "text_as_text": true,
+     "marks_tagged": "31/31"
+    }
+   }
+  },
+  "source_mapping": {
+   "mark_map": "mark_map.json",
+   "data_to_marks": "data_to_marks.json",
+   "format": "mark_map: svg element id -> {file, sheet, row, column, cell, value, unit, derivation, cells[]}; data_to_marks: 'file[sheet]!B5' -> [svg ids]",
+   "marks": 31,
+   "marks_by_role": {
+    "bar": 4,
+    "errorbar": 4,
+    "point": 23
+   },
+   "cells_bound": 23,
+   "sample": {
+    "m-b-wt-day-0-bar": {
+     "file": "source_data_fig3.xlsx",
+     "sheet": "Fig. 3b",
+     "row": 4,
+     "column": "B",
+     "cell": "B4",
+     "value": 13.181666666666667,
+     "unit": "pg/mL",
+     "derivation": "mean of 6 cells",
+     "src": "source_data_fig3.xlsx[Fig. 3b]!B4:B9"
+    },
+    "m-b-wt-day-0-err": {
+     "file": "source_data_fig3.xlsx",
+     "sheet": "Fig. 3b",
+     "row": 4,
+     "column": "B",
+     "cell": "B4",
+     "value": 13.181666666666667,
+     "unit": "pg/mL",
+     "derivation": "sem of the same 6 cells",
+     "src": "source_data_fig3.xlsx[Fig. 3b]!B4:B9"
+    },
+    "m-b-wt-day-0-pt1": {
+     "file": "source_data_fig3.xlsx",
+     "sheet": "Fig. 3b",
+     "row": 4,
+     "column": "B",
+     "cell": "B4",
+     "value": 11.71,
+     "unit": "pg/mL",
+     "derivation": "single replicate cell",
+     "src": "source_data_fig3.xlsx[Fig. 3b]!B4"
+    },
+    "m-b-wt-day-0-pt2": {
+     "file": "source_data_fig3.xlsx",
+     "sheet": "Fig. 3b",
+     "row": 5,
+     "column": "B",
+     "cell": "B5",
+     "value": 18.56,
+     "unit": "pg/mL",
+     "derivation": "single replicate cell",
+     "src": "source_data_fig3.xlsx[Fig. 3b]!B5"
+    },
+    "m-b-wt-day-0-pt3": {
+     "file": "source_data_fig3.xlsx",
+     "sheet": "Fig. 3b",
+     "row": 6,
+     "column": "B",
+     "cell": "B6",
+     "value": 9.29,
+     "unit": "pg/mL",
+     "derivation": "single replicate cell",
+     "src": "source_data_fig3.xlsx[Fig. 3b]!B6"
+    },
+    "m-b-wt-day-0-pt4": {
+     "file": "source_data_fig3.xlsx",
+     "sheet": "Fig. 3b",
+     "row": 7,
+     "column": "B",
+     "cell": "B7",
+     "value": 12.46,
+     "unit": "pg/mL",
+     "derivation": "single replicate cell",
+     "src": "source_data_fig3.xlsx[Fig. 3b]!B7"
+    }
+   }
+  },
+  "sources": [
+   {
+    "file": "/input/case.json",
+    "kind": "json",
+    "sha256": "dbd8452a319545ee7efe8d545fd47faf2d9eb9aeaf3d22333ed76292c8761b42",
+    "bytes": 870,
+    "role": "input (not used for marks)"
+   },
+   {
+    "file": "/input/paper.pdf",
+    "kind": "pdf",
+    "sha256": "e3d87e2c81007530549d5e7f04b3f5bf19e015ffb33596c01ec19330b779b662",
+    "bytes": 1992,
+    "role": "paper",
+    "caption_pages": [
+     2
+    ],
+    "caption_used": "Figure 3 | IL-6 deficiency blunts the inflammatory response to LPS. b, Serum IL-6 in WT and Il6-KO mice before (Day 0) and\n3 days after LPS challenge. c, Correlation between Tnf and Il1b expression (fold change relative to Actb). d, Body weight over\ntime. Data are mean ± s.e.m.; n = 6 mice per group"
+   },
+   {
+    "file": "/input/source_data_fig3.xlsx",
+    "kind": "xlsx",
+    "sha256": "482357641a4d761ab7a24870be51feb34801889c6568727251944031fb0f2dfb",
+    "bytes": 7015,
+    "role": "source data",
+    "sheets": [
+     "Fig. 3b"
+    ],
+    "cells_used": 23
+   },
+   {
+    "file": "/input/task.md",
+    "kind": "text",
+    "sha256": "f2649c461c824972bf09d903e6624dcc004cc731651352cb81375c6e867f4fa0",
+    "bytes": 77,
+    "role": "input (not used for marks)"
+   }
+  ],
+  "changes": [
+   {
+    "what": "panel b y unit",
+    "before": null,
+    "after": "pg/mL",
+    "reason": "taken from source column header",
+    "by": "script"
+   },
+   {
+    "what": "panel b significance mark",
+    "before": "requested",
+    "after": "not drawn",
+    "reason": "'**' WT|Day 3 vs Il6-KO|Day 3 not drawn: the cited text does not name ['WT', 'Il6-KO']; confirm the compared groups with the authors",
+    "by": "script"
+   }
+  ],
+  "uncertainty": {
+   "material_missing": [
+    {
+     "code": "MISSING_VALUES_EXCLUDED",
+     "where": "m-b-il6-ko-day-3",
+     "detail": [
+      "E8=n.d."
+     ]
+    }
+   ],
+   "undeterminable": [
+    {
+     "code": "N_CAPTION_MISMATCH",
+     "detail": "source n values [5, 6]; caption mentions n = [6]"
+    },
+    {
+     "code": "SIG_OMITTED_COMPARISON_UNSTATED",
+     "where": "b",
+     "detail": "'**' WT|Day 3 vs Il6-KO|Day 3 not drawn: the cited text does not name ['WT', 'Il6-KO']; confirm the compared groups with the authors"
+    }
+   ],
+   "runtime_failure": []
+  },
+  "caption": "(b) Serum IL-6 (pg/mL). Bars show the mean; error bars show SEM; dots are individual values; WT/Day 0 n=6, WT/Day 3 n=6, Il6-KO/Day 0 n=6, Il6-KO/Day 3 n=5. Source cells: source_data_fig3.xlsx[Fig. 3b]!B4:B9; source_data_fig3.xlsx[Fig. 3b]!C4:C9; source_data_fig3.xlsx[Fig. 3b]!D4:D9; source_data_fig3.xlsx[Fig. 3b]!E4,E5,E6,E7,E9.",
+  "entities": {
+   "series": [
+    "Il6-KO",
+    "WT"
+   ],
+   "categories": [
+    "Day 0",
+    "Day 3"
+   ],
+   "panels": [
+    {
+     "panel": "b",
+     "type": "bar",
+     "series": [
+      "WT",
+      "Il6-KO"
+     ],
+     "categories": [
+      "Day 0",
+      "Day 3"
+     ],
+     "y": "Serum IL-6 (pg/mL)",
+     "x": ""
+    }
+   ],
+   "verified_in_sources": 6
+  },
+  "style": {
+   "preset": "nature",
+   "label": "Nature portfolio: 89 / 120 / 183 mm, Arial or Helvetica 5-7 pt, lower-case bold panel labels 8 pt",
+   "size_mm": [
+    89.0,
+    60.0
+   ],
+   "font_stack": [
+    "Arial"
+   ],
+   "font_size_pt": 7.0,
+   "dpi": 600,
+   "palette": "okabe_ito",
+   "file": "resources/journal_styles.json"
+  },
+  "versions": {
+   "skill": "1.0.0",
+   "python": "3.13.5 (/usr/bin/python3)",
+   "platform": "macOS-10.16-x86_64-i386-64bit-Mach-O",
+   "matplotlib": "3.11.2",
+   "numpy": "2.5.5",
+   "pymupdf": "1.28.2",
+   "PIL": "13.0.0",
+   "lxml": "6.2.1",
+   "openpyxl": "3.1.5",
+   "pandas": null,
+   "soffice": true,
+   "pdftoppm": true,
+   "pdffonts": true,
+   "pdftotext": true,
+   "fc-list": true,
+   "tesseract": false,
+   "spec_sha256": "3c6599eceaca61094ac5cc5c8e0481e192b0f97fbad3781d05f56d58d48de8ed",
+   "sources_sha256": {
+    "source_data_fig3.xlsx": "482357641a4d761ab7a24870be51feb34801889c6568727251944031fb0f2dfb"
+   }
+  },
+  "reproduce": {
+   "command": "cd /app/output/source && python3 make_figure.py /tmp/rerun",
+   "package": "source/ (chart_spec.json, sheet_map.json, style.json, data/, lib/)",
+   "rerun_identical_svg": true,
+   "export_parameters": {
+    "dpi": 600,
+    "size_mm": [
+     89.0,
+     60.0
+    ],
+    "svg.fonttype": "none",
+    "pdf.fonttype": 42,
+    "transparent": false
+   }
+  },
+  "manual_confirmation": {
+   "manual_edits": "none - every change is scripted and listed in changes",
+   "needs_human_confirmation": [
+    {
+     "code": "MISSING_VALUES_EXCLUDED",
+     "where": "m-b-il6-ko-day-3",
+     "detail": [
+      "E8=n.d."
+     ]
+    },
+    {
+     "code": "N_CAPTION_MISMATCH",
+     "detail": "source n values [5, 6]; caption mentions n = [6]"
+    },
+    {
+     "code": "SIG_OMITTED_COMPARISON_UNSTATED",
+     "where": "b",
+     "detail": "'**' WT|Day 3 vs Il6-KO|Day 3 not drawn: the cited text does not name ['WT', 'Il6-KO']; confirm the compared groups with the authors"
+    }
+   ],
+   "scientific_judgement": "statistics are taken as given by the source; the skill does not re-test significance"
+  },
+  "contract_fill": {
+   "form": "schema",
+   "fields": [
+    "case_id",
+    "status",
+    "artifacts",
+    "provenance_map",
+    "export_checks",
+    "reviewer_notes"
+   ],
+   "filled_from": {
+    "status": "status",
+    "artifacts": "exports",
+    "provenance_map": "mapping",
+    "export_checks": "checks",
+    "reviewer_notes": "confirmation"
+   },
+   "unfilled": [],
+   "guessed_as_summary": [],
+   "schema_errors": []
+  },
+  "timing": {
+   "elapsed_s": 4.8,
+   "build_runs": 1,
+   "written_at_unix": 1796979832
+  }
+ }
+}

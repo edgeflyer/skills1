@@ -1,0 +1,123 @@
+{
+  "_about": "Reusable figure style presets for scripts/chartlib.py. Sizes in mm, fonts in pt. Values follow the publishers' public artwork guidelines as the author read them (2024-2026 editions); always re-check the current guide of the target journal. Add a preset by copying one block; every key is optional and falls back to 'default'.",
+  "_palettes": {
+    "okabe_ito": ["#0072B2", "#D55E00", "#009E73", "#E69F00", "#56B4E9", "#CC79A7", "#F0E442", "#000000"],
+    "tol_bright": ["#4477AA", "#EE6677", "#228833", "#CCBB44", "#66CCEE", "#AA3377", "#BBBBBB"],
+    "tol_muted": ["#332288", "#88CCEE", "#44AA99", "#117733", "#999933", "#DDCC77", "#CC6677", "#882255", "#AA4499"],
+    "grey": ["#4D4D4D", "#999999", "#CCCCCC", "#000000"]
+  },
+  "default": {
+    "label": "Generic manuscript figure",
+    "width_mm": {"single": 85, "onehalf": 120, "double": 175},
+    "panel_height_mm": 55,
+    "max_height_mm": 230,
+    "font_family": "sans",
+    "font_prefs": ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"],
+    "cjk_prefs": ["Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Micro Hei", "SimHei", "Microsoft YaHei", "PingFang SC", "Heiti SC", "Arial Unicode MS"],
+    "font_size_pt": 7,
+    "min_font_pt": 5,
+    "panel_label": {"case": "lower", "weight": "bold", "size_pt": 8},
+    "line_width_pt": 0.75,
+    "axis_line_width_pt": 0.6,
+    "marker_size_pt": 3.0,
+    "errorbar_cap_frac": 0.25,
+    "bar_edge": "none",
+    "tick_direction": "out",
+    "tick_length_pt": 2.5,
+    "spines": ["left", "bottom"],
+    "legend_loc": "top",
+    "unit_format": "paren",
+    "palette": "okabe_ito",
+    "cmap": "viridis",
+    "cmap_diverging": "RdBu_r",
+    "dpi": 600,
+    "formats": ["svg", "pdf", "png"],
+    "color_mode": "RGB",
+    "transparent": false
+  },
+  "nature": {
+    "label": "Nature portfolio: 89 / 120 / 183 mm, Arial or Helvetica 5-7 pt, lower-case bold panel labels 8 pt",
+    "width_mm": {"single": 89, "onehalf": 120, "double": 183},
+    "max_height_mm": 247,
+    "font_prefs": ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"],
+    "font_size_pt": 7, "min_font_pt": 5,
+    "panel_label": {"case": "lower", "weight": "bold", "size_pt": 8},
+    "line_width_pt": 0.5, "axis_line_width_pt": 0.5,
+    "dpi": 600
+  },
+  "cell": {
+    "label": "Cell Press: 85 / 114 / 174 mm, Arial 6-8 pt, upper-case bold panel labels",
+    "width_mm": {"single": 85, "onehalf": 114, "double": 174},
+    "max_height_mm": 225,
+    "font_prefs": ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"],
+    "font_size_pt": 7, "min_font_pt": 6,
+    "panel_label": {"case": "upper", "weight": "bold", "size_pt": 9},
+    "line_width_pt": 0.75, "axis_line_width_pt": 0.75,
+    "dpi": 600
+  },
+  "science": {
+    "label": "Science: 55 / 120 / 183 mm (1/2/3 columns), Helvetica, upper-case bold panel labels",
+    "width_mm": {"single": 55, "onehalf": 120, "double": 183},
+    "max_height_mm": 230,
+    "font_prefs": ["Helvetica", "Arial", "Liberation Sans", "DejaVu Sans"],
+    "font_size_pt": 7, "min_font_pt": 5,
+    "panel_label": {"case": "upper", "weight": "bold", "size_pt": 9},
+    "dpi": 600
+  },
+  "plos": {
+    "label": "PLOS: width 66.8-190.5 mm, Arial / Times 8-12 pt, 300-600 dpi",
+    "width_mm": {"single": 132, "onehalf": 160, "double": 190},
+    "max_height_mm": 222,
+    "font_prefs": ["Arial", "Liberation Sans", "DejaVu Sans"],
+    "font_size_pt": 8, "min_font_pt": 8,
+    "panel_label": {"case": "upper", "weight": "bold", "size_pt": 10},
+    "dpi": 300
+  },
+  "elsevier": {
+    "label": "Elsevier: 90 / 140 / 190 mm, Arial / Times, >= 7 pt recommended",
+    "width_mm": {"single": 90, "onehalf": 140, "double": 190},
+    "max_height_mm": 240,
+    "font_size_pt": 8, "min_font_pt": 6,
+    "panel_label": {"case": "lower", "weight": "bold", "size_pt": 9, "paren": true},
+    "dpi": 600
+  },
+  "acs": {
+    "label": "ACS journals: 82.5 / 178 mm, Helvetica / Arial, >= 4.5 pt",
+    "width_mm": {"single": 82.5, "onehalf": 120, "double": 178},
+    "max_height_mm": 235,
+    "font_prefs": ["Helvetica", "Arial", "Liberation Sans", "DejaVu Sans"],
+    "font_size_pt": 7, "min_font_pt": 4.5,
+    "panel_label": {"case": "lower", "weight": "bold", "size_pt": 8, "paren": true},
+    "dpi": 600
+  },
+  "ieee": {
+    "label": "IEEE: 88.9 / 181.9 mm, Times 8-10 pt",
+    "width_mm": {"single": 88.9, "onehalf": 120, "double": 181.9},
+    "font_family": "serif",
+    "font_prefs": ["Times New Roman", "Times", "Liberation Serif", "DejaVu Serif"],
+    "font_size_pt": 8, "min_font_pt": 8,
+    "panel_label": {"case": "lower", "weight": "normal", "size_pt": 9, "paren": true},
+    "dpi": 600
+  },
+  "cn_journal": {
+    "label": "中文科技期刊通用：半栏 80 mm / 通栏 165 mm，中文宋体、西文 Times New Roman，六号至小五（7.5-9 pt），坐标轴标目格式“量/单位”",
+    "width_mm": {"single": 80, "onehalf": 120, "double": 165},
+    "font_family": "serif",
+    "font_prefs": ["Times New Roman", "Times", "Liberation Serif", "DejaVu Serif"],
+    "cjk_prefs": ["SimSun", "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Noto Sans CJK SC", "Heiti SC", "Arial Unicode MS"],
+    "font_size_pt": 7.5, "min_font_pt": 7.5,
+    "panel_label": {"case": "lower", "weight": "normal", "size_pt": 7.5, "paren": true},
+    "unit_format": "slash",
+    "dpi": 600
+  },
+  "presentation": {
+    "label": "Slides / talks: 254 x 143 mm canvas (16:9), 14-18 pt text",
+    "width_mm": {"single": 160, "onehalf": 200, "double": 254},
+    "panel_height_mm": 110,
+    "max_height_mm": 143,
+    "font_size_pt": 14, "min_font_pt": 12,
+    "panel_label": {"case": "upper", "weight": "bold", "size_pt": 16},
+    "line_width_pt": 1.5, "axis_line_width_pt": 1.2, "marker_size_pt": 6,
+    "dpi": 300
+  }
+}

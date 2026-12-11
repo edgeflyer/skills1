@@ -1,0 +1,846 @@
+{
+ "_示例": "示例：dict 形式 contract 的真实输出（多子图 Figure 3，本地测试 case1），为便于阅读截短了列表；完整文件由 build.py 生成",
+ "output_contract": {
+  "editable_figure": "Layered editable SVG of the figure",
+  "exports": "PDF and 600 dpi PNG with check results",
+  "data_mapping": "mapping from every mark to source file/sheet/row/column",
+  "qc_report": "annotation and export checks",
+  "change_log": "modifications and their reasons",
+  "uncertainty": "limitations and missing information"
+ },
+ "result.json (contract keys)": {
+  "editable_figure": {
+   "svg": "figure03.svg",
+   "format": "SVG 1.1, text kept as <text> (svg.fonttype=none)",
+   "layers": "one <g> per panel (ax-<panel>), per data mark (m-<panel>-<series>-<category>-bar/-err/-ptN), legend (legend-<panel>), labels (xlabel-/ylabel-/panel-label-)",
+   "text_elements": 42,
+   "marks_tagged": "77/77",
+   "per_mark_attributes": [
+    "id",
+    "data-src",
+    "data-value",
+    "…（共 9 项，已截短）"
+   ],
+   "reproduce_script": "source/make_figure.py",
+   "spec": "source/chart_spec.json"
+  },
+  "exports": {
+   "pdf": {
+    "path": "figure03.pdf",
+    "fonts": [
+     {
+      "name": "HHJCYW+Arial-BoldMT",
+      "type": "CID TrueType",
+      "encoding": "Identity-H",
+      "embedded": true,
+      "subset": true,
+      "tool": "pdffonts"
+     },
+     {
+      "name": "BDEMRT+ArialMT",
+      "type": "CID TrueType",
+      "encoding": "Identity-H",
+      "embedded": true,
+      "subset": true,
+      "tool": "pdffonts"
+     }
+    ],
+    "all_embedded": true,
+    "type3_fonts": [],
+    "page_size_mm": [
+     183.0,
+     62.0
+    ],
+    "labels_extractable_fraction": 1.0,
+    "vector": true,
+    "embedded_images": 0,
+    "vector_paths": 121
+   },
+   "png": {
+    "path": "figure03.png",
+    "ok": true,
+    "width_px": 4322,
+    "height_px": 1464,
+    "bit_depth": 8,
+    "color_type": "RGBA",
+    "dpi": 600.0,
+    "srgb_chunk": false,
+    "expected_px": [
+     4323,
+     1465
+    ],
+    "expected_dpi": 600,
+    "color_space": "untagged 8-bit RGBA (matplotlib writes sRGB values; no sRGB/iCCP chunk)"
+   },
+   "svg": {
+    "path": "figure03.svg",
+    "text_elements": 42,
+    "bytes": 49535,
+    "opens": {
+     "opened_with": "pymupdf",
+     "ok": true,
+     "nonwhite_fraction": 0.1236
+    },
+    "text_as_text": true,
+    "marks_tagged": "77/77"
+   }
+  },
+  "data_mapping": {
+   "mark_map": "mark_map.json",
+   "data_to_marks": "data_to_marks.json",
+   "format": "mark_map: svg element id -> {file, sheet, row, column, cell, value, unit, derivation, cells[]}; data_to_marks: 'file[sheet]!B5' -> [svg ids]",
+   "marks": 77,
+   "marks_by_role": {
+    "bar": 4,
+    "errorbar": 14,
+    "point": 23,
+    "xy": 34,
+    "line": 2
+   },
+   "cells_bound": 96,
+   "sample": {
+    "m-b-wt-day-0-bar": {
+     "file": "source_data_fig3.xlsx",
+     "sheet": "Fig. 3b",
+     "row": 4,
+     "column": "B",
+     "cell": "B4",
+     "value": 11.854999999999999,
+     "unit": "pg/mL",
+     "derivation": "mean of 6 cells",
+     "src": "source_data_fig3.xlsx[Fig. 3b]!B4:B9"
+    },
+    "m-b-wt-day-0-err": {
+     "file": "source_data_fig3.xlsx",
+     "sheet": "Fig. 3b",
+     "row": 4,
+     "column": "B",
+     "cell": "B4",
+     "value": 11.854999999999999,
+     "unit": "pg/mL",
+     "derivation": "sem of the same 6 cells",
+     "src": "source_data_fig3.xlsx[Fig. 3b]!B4:B9"
+    },
+    "m-b-wt-day-0-pt1": {
+     "file": "source_data_fig3.xlsx",
+     "sheet": "Fig. 3b",
+     "row": 4,
+     "column": "B",
+     "cell": "B4",
+     "value": 10.6,
+     "unit": "pg/mL",
+     "derivation": "single replicate cell",
+     "src": "source_data_fig3.xlsx[Fig. 3b]!B4"
+    },
+    "m-b-wt-day-0-pt2": {
+     "file": "source_data_fig3.xlsx",
+     "sheet": "Fig. 3b",
+     "row": 5,
+     "column": "B",
+     "cell": "B5",
+     "value": 12.15,
+     "unit": "pg/mL",
+     "derivation": "single replicate cell",
+     "src": "source_data_fig3.xlsx[Fig. 3b]!B5"
+    },
+    "m-b-wt-day-0-pt3": {
+     "file": "source_data_fig3.xlsx",
+     "sheet": "Fig. 3b",
+     "row": 6,
+     "column": "B",
+     "cell": "B6",
+     "value": 11.21,
+     "unit": "pg/mL",
+     "derivation": "single replicate cell",
+     "src": "source_data_fig3.xlsx[Fig. 3b]!B6"
+    },
+    "m-b-wt-day-0-pt4": {
+     "file": "source_data_fig3.xlsx",
+     "sheet": "Fig. 3b",
+     "row": 7,
+     "column": "B",
+     "cell": "B7",
+     "value": 14.94,
+     "unit": "pg/mL",
+     "derivation": "single replicate cell",
+     "src": "source_data_fig3.xlsx[Fig. 3b]!B7"
+    }
+   }
+  },
+  "qc_report": {
+   "svg_reverse_read": {
+    "checked": 133,
+    "passed": 133,
+    "max_abs_err": 5.028102521009714e-07,
+    "max_err_fraction_of_axis_span": 5.7100359234547275e-08,
+    "tolerance": "0.2% of the tick span (colour LUT step for heatmaps)",
+    "category_checks": 4,
+    "category_ok": 4,
+    "axis_fits": {
+     "b": {
+      "y": {
+       "a": -0.778392,
+       "b": 117.622354,
+       "resid": 0.0,
+       "span": 100.0,
+       "n_ticks": 6,
+       "log": false
+      },
+      "x": null
+     },
+     "c": {
+      "y": {
+       "a": -0.034211,
+       "b": 5.387091,
+       "resid": 0.0,
+       "span": 3.0,
+       "n_ticks": 4,
+       "log": false
+      },
+      "x": {
+       "a": 0.037379,
+       "b": -6.660427,
+       "resid": 0.0,
+       "span": 4.0,
+       "n_ticks": 5,
+       "log": false
+      }
+     },
+     "d": {
+      "y": {
+       "a": -0.029433,
+       "b": 25.325528,
+       "resid": 0.0,
+       "span": 3.5,
+       "n_ticks": 8,
+       "log": false
+      },
+      "x": {
+       "a": 0.579569,
+       "b": -223.225797,
+       "resid": 0.0,
+       "span": 72.0,
+       "n_ticks": 5,
+       "log": false
+      }
+     }
+    },
+    "fails": [],
+    "sample": [
+     {
+      "id": "m-b-wt-day-0-bar",
+      "role": "bar",
+      "svg": 11.855000344711016,
+      "expected": 11.854999999999999,
+      "abs_err": 3.447110170640144e-07,
+      "ok": true,
+      "base_read": -2.5946408754862205e-07,
+      "base_expected": 0.0
+     },
+     {
+      "id": "m-b-wt-day-0-err:lo",
+      "role": "errorbar",
+      "svg": 10.670306542984378,
+      "expected": 10.670306650084784,
+      "abs_err": 1.0710040676542576e-07,
+      "ok": true
+     },
+     {
+      "id": "m-b-wt-day-0-err:hi",
+      "role": "errorbar",
+      "svg": 13.039693627509465,
+      "expected": 13.039693349915213,
+      "abs_err": 2.775942515853558e-07,
+      "ok": true
+     },
+     "…（共 6 项，已截短）"
+    ]
+   },
+   "source_reread": {
+    "cells_reread": 187,
+    "aggregates_recomputed": 8,
+    "fails": []
+   },
+   "legend": {
+    "entries": [
+     {
+      "panel": "b",
+      "entry": 1,
+      "legend_text": "WT",
+      "series": "WT",
+      "legend_color": "#0072b2",
+      "mark_colors": [
+       "#0072b2"
+      ],
+      "ok": true
+     },
+     {
+      "panel": "b",
+      "entry": 2,
+      "legend_text": "Il6-KO",
+      "series": "Il6-KO",
+      "legend_color": "#d55e00",
+      "mark_colors": [
+       "#d55e00"
+      ],
+      "ok": true
+     },
+     {
+      "panel": "d",
+      "entry": 1,
+      "legend_text": "WT",
+      "series": "WT",
+      "legend_color": "#0072b2",
+      "mark_colors": [
+       "#0072b2"
+      ],
+      "ok": true
+     },
+     "…（共 4 项，已截短）"
+    ],
+    "fails": []
+   },
+   "entities": {
+    "verified_tokens": 13,
+    "errors": [],
+    "not_in_sources": []
+   },
+   "layout": {
+    "text_items": 42,
+    "clipped": [],
+    "overlaps": [],
+    "legend_over_data": [],
+    "column_left_edges_misaligned": {},
+    "font_sizes_pt": [
+     7.0,
+     8.0
+    ]
+   },
+   "colorblind": {
+    "n_colors": 2,
+    "min_delta_e_by_vision": {
+     "protan": 91.9,
+     "deutan": 108.4,
+     "tritan": 101.6,
+     "normal": 114.6
+    },
+    "min_delta_e": 91.9,
+    "ok": true
+   },
+   "rerun": {
+    "ok": true,
+    "svg_sha256": "0e78222912b640fdbc0a7385c6db38187d79eecd32b493a66197c3f73613705f",
+    "rerun_svg_sha256": "0e78222912b640fdbc0a7385c6db38187d79eecd32b493a66197c3f73613705f",
+    "seconds": 2.7,
+    "command": "python3 source/make_figure.py <outdir>"
+   },
+   "annotation": [
+    {
+     "code": "N_CAPTION_MISMATCH",
+     "detail": "source n values [5, 6]; caption mentions n = [6]"
+    }
+   ]
+  },
+  "change_log": [
+   {
+    "what": "panel b y unit",
+    "before": null,
+    "after": "pg/mL",
+    "reason": "taken from source column header",
+    "by": "script"
+   },
+   {
+    "what": "panel c y unit",
+    "before": null,
+    "after": "fold change",
+    "reason": "taken from source column header",
+    "by": "script"
+   },
+   {
+    "what": "panel d y unit",
+    "before": null,
+    "after": "g",
+    "reason": "taken from source column header",
+    "by": "script"
+   },
+   "…（共 4 项，已截短）"
+  ],
+  "uncertainty": {
+   "material_missing": [
+    {
+     "code": "MISSING_VALUES_EXCLUDED",
+     "where": "m-b-il6-ko-day-3",
+     "detail": [
+      "E8=n.d."
+     ]
+    }
+   ],
+   "undeterminable": [
+    {
+     "code": "N_CAPTION_MISMATCH",
+     "detail": "source n values [5, 6]; caption mentions n = [6]"
+    },
+    {
+     "code": "SIG_OMITTED_COMPARISON_UNSTATED",
+     "where": "b",
+     "detail": "'**' WT|Day 3 vs Il6-KO|Day 3 not drawn: the cited text does not name ['WT', 'Il6-KO']; confirm the compared groups with the authors"
+    }
+   ],
+   "runtime_failure": []
+  }
+ },
+ "result.json (extra keys)": {
+  "status": "complete",
+  "case_status": {
+   "state": "complete",
+   "unfilled": [],
+   "missing_information": [
+    {
+     "field": "MISSING_VALUES_EXCLUDED",
+     "reason": "not_in_source",
+     "detail": "['E8=n.d.']"
+    }
+   ],
+   "hard_fails": [],
+   "rule": "complete only when every hard check passed, all contract fields are filled and the schema validates; blocked when the material itself cannot support the figure; the skeleton starts as incomplete"
+  },
+  "material_status": {
+   "state": "ok",
+   "rule": "failed: no readable data table; partial: a table/PDF could not be read fully or no paper PDF; ok otherwise",
+   "evidence": {
+    "tables_readable": 3,
+    "tables_unreadable": [],
+    "pdfs": 1,
+    "pdf_issues": [],
+    "existing_figures": [],
+    "raster_only_figures": []
+   }
+  },
+  "verification": [
+   {
+    "check": "contract_fields_present",
+    "status": "pass",
+    "evidence": {
+     "unfilled": [],
+     "schema_errors": []
+    },
+    "files": [
+     "result.json"
+    ]
+   },
+   {
+    "check": "values_match_source",
+    "status": "pass",
+    "evidence": {
+     "svg_reverse_read": "133/133 marks, max abs err 5.028102521009714e-07",
+     "source_cells_reread": 187,
+     "aggregates_recomputed": 8
+    },
+    "files": [
+     "mark_map.json",
+     "data_to_marks.json",
+     "mark_map.csv"
+    ]
+   },
+   {
+    "check": "legend_matches_series",
+    "status": "pass",
+    "evidence": {
+     "legend": [
+      {
+       "panel": "b",
+       "legend": {
+        "status": "pass",
+        "series": [
+         "WT",
+         "Il6-KO"
+        ],
+        "legend_entries": [
+         "WT",
+         "Il6-KO"
+        ],
+        "count_match": true
+       }
+      },
+      {
+       "panel": "c",
+       "legend": {
+        "status": "n/a",
+        "series": [
+         "Samples"
+        ],
+        "legend_entries": [],
+        "count_match": true
+       }
+      },
+      {
+       "panel": "d",
+       "legend": {
+        "status": "pass",
+        "series": [
+         "WT",
+         "Il6-KO"
+        ],
+        "legend_entries": [
+         "WT",
+         "Il6-KO"
+        ],
+        "count_match": true
+       }
+      }
+     ]
+    },
+    "files": [
+     "figure03.svg"
+    ]
+   },
+   {
+    "check": "units_and_magnitude",
+    "status": "pass",
+    "evidence": {
+     "units": [
+      {
+       "panel": "b",
+       "unit": {
+        "status": "pass",
+        "y_unit": "pg/mL",
+        "x_unit": null,
+        "conversions": []
+       },
+       "magnitude": {
+        "status": "pass",
+        "data_range": [
+         11.105,
+         88.036667
+        ],
+        "scale": "linear"
+       }
+      },
+      {
+       "panel": "c",
+       "unit": {
+        "status": "pass",
+        "y_unit": "fold change",
+        "x_unit": "fold change",
+        "conversions": []
+       },
+       "magnitude": {
+        "status": "pass",
+        "data_range": [
+         0.429,
+         4.66
+        ],
+        "scale": "linear"
+       }
+      },
+      {
+       "panel": "d",
+       "unit": {
+        "status": "pass",
+        "y_unit": "g",
+        "x_unit": "h",
+        "conversions": []
+       },
+       "magnitude": {
+        "status": "pass",
+        "data_range": [
+         21.45,
+         24.32
+        ],
+        "scale": "linear"
+       }
+      }
+     ]
+    },
+    "files": [
+     "figure03.svg"
+    ]
+   },
+   "…（共 8 项，已截短）"
+  ],
+  "annotation_checklist": [
+   {
+    "panel": "b",
+    "type": "bar",
+    "axis_labels": {
+     "status": "pass",
+     "y": "Serum IL-6 (pg/mL)",
+     "x": "categories ['Day 0', 'Day 3']"
+    },
+    "unit": {
+     "status": "pass",
+     "y_unit": "pg/mL",
+     "x_unit": null,
+     "conversions": []
+    },
+    "magnitude": {
+     "status": "pass",
+     "data_range": [
+      11.105,
+      88.036667
+     ],
+     "scale": "linear"
+    },
+    "legend": {
+     "status": "pass",
+     "series": [
+      "WT",
+      "Il6-KO"
+     ],
+     "legend_entries": [
+      "WT",
+      "Il6-KO"
+     ],
+     "count_match": true
+    },
+    "error_bars": {
+     "status": "pass",
+     "drawn": "SEM",
+     "caption_states": [
+      "sem"
+     ]
+    },
+    "significance": {
+     "status": "warn",
+     "drawn": [],
+     "omitted": [
+      "'**' WT|Day 3 vs Il6-KO|Day 3 not drawn: the cited text does not name ['WT', 'Il6-KO']; confirm the compared groups with the authors"
+     ]
+    },
+    "sample_size": {
+     "status": "warn",
+     "n": {
+      "WT|Day 0": 6,
+      "WT|Day 3": 6,
+      "Il6-KO|Day 0": 6,
+      "Il6-KO|Day 3": 5
+     },
+     "in_caption": true
+    },
+    "status": "warn"
+   },
+   {
+    "panel": "c",
+    "type": "scatter",
+    "axis_labels": {
+     "status": "pass",
+     "y": "Il1b (fold change)",
+     "x": "Tnf (fold change)"
+    },
+    "unit": {
+     "status": "pass",
+     "y_unit": "fold change",
+     "x_unit": "fold change",
+     "conversions": []
+    },
+    "magnitude": {
+     "status": "pass",
+     "data_range": [
+      0.429,
+      4.66
+     ],
+     "scale": "linear"
+    },
+    "legend": {
+     "status": "n/a",
+     "series": [
+      "Samples"
+     ],
+     "legend_entries": [],
+     "count_match": true
+    },
+    "error_bars": {
+     "status": "n/a",
+     "drawn": "none",
+     "caption_states": [
+      "sem"
+     ]
+    },
+    "significance": {
+     "status": "n/a",
+     "drawn": [],
+     "omitted": []
+    },
+    "sample_size": {
+     "status": "n/a",
+     "n": {},
+     "in_caption": false
+    },
+    "status": "pass"
+   },
+   {
+    "panel": "d",
+    "type": "line",
+    "axis_labels": {
+     "status": "pass",
+     "y": "Body weight (g)",
+     "x": "Time (h)"
+    },
+    "unit": {
+     "status": "pass",
+     "y_unit": "g",
+     "x_unit": "h",
+     "conversions": []
+    },
+    "magnitude": {
+     "status": "pass",
+     "data_range": [
+      21.45,
+      24.32
+     ],
+     "scale": "linear"
+    },
+    "legend": {
+     "status": "pass",
+     "series": [
+      "WT",
+      "Il6-KO"
+     ],
+     "legend_entries": [
+      "WT",
+      "Il6-KO"
+     ],
+     "count_match": true
+    },
+    "error_bars": {
+     "status": "pass",
+     "drawn": "SEM",
+     "caption_states": [
+      "sem"
+     ]
+    },
+    "significance": {
+     "status": "n/a",
+     "drawn": [],
+     "omitted": []
+    },
+    "sample_size": {
+     "status": "n/a",
+     "n": {},
+     "in_caption": false
+    },
+    "status": "pass"
+   }
+  ],
+  "status_detail": {
+   "internal": "complete",
+   "final": true,
+   "hard_fails": [],
+   "soft_warnings": [
+    {
+     "code": "MISSING_VALUES_EXCLUDED",
+     "where": "m-b-il6-ko-day-3",
+     "detail": [
+      "E8=n.d."
+     ]
+    },
+    {
+     "code": "N_CAPTION_MISMATCH",
+     "detail": "source n values [5, 6]; caption mentions n = [6]"
+    },
+    {
+     "code": "SIG_OMITTED_COMPARISON_UNSTATED",
+     "where": "b",
+     "detail": "'**' WT|Day 3 vs Il6-KO|Day 3 not drawn: the cited text does not name ['WT', 'Il6-KO']; confirm the compared groups with the authors"
+    }
+   ],
+   "contract_status_conflict": null,
+   "rule": "complete only when there is no hard failure and SVG+PDF+PNG exist; soft warnings are reported but do not block"
+  }
+ },
+ "mark_map.json (one entry)": {
+  "m-b-wt-day-0-bar": {
+   "panel": "b",
+   "role": "bar",
+   "series": "WT",
+   "category": "Day 0",
+   "unit": "pg/mL",
+   "value": 11.854999999999999,
+   "n": 6,
+   "derivation": "mean of 6 cells",
+   "base": 0.0,
+   "file": "source_data_fig3.xlsx",
+   "sheet": "Fig. 3b",
+   "row": 4,
+   "column": "B",
+   "cell": "B4",
+   "rows": [
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ],
+   "cells": [
+    {
+     "file": "source_data_fig3.xlsx",
+     "file_sha256": "aceb84cce6f90a53dd1965c65a518b1ac57d7fffe89f1eed82d2bec089aca8b5",
+     "sheet": "Fig. 3b",
+     "cell": "B4",
+     "row": 4,
+     "column": "B",
+     "header": "WT Day 0 (pg/mL)",
+     "raw": "10.6",
+     "value": 10.6
+    },
+    {
+     "file": "source_data_fig3.xlsx",
+     "file_sha256": "aceb84cce6f90a53dd1965c65a518b1ac57d7fffe89f1eed82d2bec089aca8b5",
+     "sheet": "Fig. 3b",
+     "cell": "B5",
+     "row": 5,
+     "column": "B",
+     "header": "WT Day 0 (pg/mL)",
+     "raw": "12.15",
+     "value": 12.15
+    },
+    {
+     "file": "source_data_fig3.xlsx",
+     "file_sha256": "aceb84cce6f90a53dd1965c65a518b1ac57d7fffe89f1eed82d2bec089aca8b5",
+     "sheet": "Fig. 3b",
+     "cell": "B6",
+     "row": 6,
+     "column": "B",
+     "header": "WT Day 0 (pg/mL)",
+     "raw": "11.21",
+     "value": 11.21
+    },
+    {
+     "file": "source_data_fig3.xlsx",
+     "file_sha256": "aceb84cce6f90a53dd1965c65a518b1ac57d7fffe89f1eed82d2bec089aca8b5",
+     "sheet": "Fig. 3b",
+     "cell": "B7",
+     "row": 7,
+     "column": "B",
+     "header": "WT Day 0 (pg/mL)",
+     "raw": "14.94",
+     "value": 14.94
+    },
+    {
+     "file": "source_data_fig3.xlsx",
+     "file_sha256": "aceb84cce6f90a53dd1965c65a518b1ac57d7fffe89f1eed82d2bec089aca8b5",
+     "sheet": "Fig. 3b",
+     "cell": "B8",
+     "row": 8,
+     "column": "B",
+     "header": "WT Day 0 (pg/mL)",
+     "raw": "7.28",
+     "value": 7.28
+    },
+    {
+     "file": "source_data_fig3.xlsx",
+     "file_sha256": "aceb84cce6f90a53dd1965c65a518b1ac57d7fffe89f1eed82d2bec089aca8b5",
+     "sheet": "Fig. 3b",
+     "cell": "B9",
+     "row": 9,
+     "column": "B",
+     "header": "WT Day 0 (pg/mL)",
+     "raw": "14.95",
+     "value": 14.95
+    }
+   ],
+   "src": "source_data_fig3.xlsx[Fig. 3b]!B4:B9"
+  }
+ }
+}

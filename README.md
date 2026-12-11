@@ -4,6 +4,10 @@
 
 ## 作品索引
 
+- **第 2 题 `challenge-1bd90d8a`（科研数据图表生成与编辑）**：[`p2_chart_1bd90d8a/submission/`](./p2_chart_1bd90d8a/submission/)
+  - 入口定义：[`p2_chart_1bd90d8a/submission/SKILL.md`](./p2_chart_1bd90d8a/submission/SKILL.md)
+  - 作品说明：[`p2_chart_1bd90d8a/submission/SUBMISSION.md`](./p2_chart_1bd90d8a/submission/SUBMISSION.md)
+  - 使用文档：[`p2_chart_1bd90d8a/submission/README.md`](./p2_chart_1bd90d8a/submission/README.md)
 - **第 6 题 `ppt-c7b80f0d`（论文转学术 PPT）**：[`p2_ppt_c7b80f0d/submission/`](./p2_ppt_c7b80f0d/submission/)
   - 入口定义：[`p2_ppt_c7b80f0d/submission/SKILL.md`](./p2_ppt_c7b80f0d/submission/SKILL.md)
   - 作品说明：[`p2_ppt_c7b80f0d/submission/SUBMISSION.md`](./p2_ppt_c7b80f0d/submission/SUBMISSION.md)
