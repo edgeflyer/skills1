@@ -478,19 +478,39 @@ def compute_theme_palette_roles(
     dk1_rgb = hex_to_rgb(dk1_hex, (17, 24, 39))
     tx_rgb = hex_to_rgb(tx_hex, (17, 24, 39))
 
-    # Choose header text on top of accent1 for highest WCAG contrast
+    # Choose header text on top of accent1 for >= 4.5:1 WCAG AA contrast (safe even for <14pt bold headers!)
     c_acc1_lt1 = contrast_ratio(acc1_rgb, lt1_rgb)
     c_acc1_dk1 = contrast_ratio(acc1_rgb, dk1_rgb)
-    if max(c_acc1_lt1, c_acc1_dk1) >= 3.0:
+    if max(c_acc1_lt1, c_acc1_dk1) >= 4.5:
         header_fill = {"scheme": "accent1"}
         header_text_scheme = "lt1" if c_acc1_lt1 >= c_acc1_dk1 else "dk1"
         header_contrast = max(c_acc1_lt1, c_acc1_dk1)
     else:
-        # Darken accent1 via shade so lt1 is guaranteed high contrast
-        header_fill = {"scheme": "accent1", "shade": 65000}
-        shaded = apply_ooxml_color_mods(acc1_rgb, shade=65000)
-        header_text_scheme = "lt1" if contrast_ratio(shaded, lt1_rgb) >= contrast_ratio(shaded, dk1_rgb) else "dk1"
-        header_contrast = max(contrast_ratio(shaded, lt1_rgb), contrast_ratio(shaded, dk1_rgb))
+        # Try progressively darker shade or lighter tint via schemeClr modifiers to guarantee >= 4.5:1
+        best_cfg = {"scheme": "accent1", "shade": 55000}
+        best_txt = "lt1"
+        best_cr = 0.0
+        for cand_cfg in (
+            {"scheme": "accent1", "shade": 65000},
+            {"scheme": "accent1", "shade": 50000},
+            {"scheme": "accent1", "shade": 35000},
+            {"scheme": "accent1", "tint": 30000},
+            {"scheme": "dk1"} if not is_dark else {"scheme": "lt1"},
+        ):
+            cr_rgb = resolve_scheme_cfg_rgb(cand_cfg, colors, cmap)
+            cl = contrast_ratio(cr_rgb, lt1_rgb)
+            cd = contrast_ratio(cr_rgb, dk1_rgb)
+            c_top = max(cl, cd)
+            t_top = "lt1" if cl >= cd else "dk1"
+            if c_top > best_cr:
+                best_cr = c_top
+                best_cfg = cand_cfg
+                best_txt = t_top
+            if c_top >= 4.5:
+                break
+        header_fill = best_cfg
+        header_text_scheme = best_txt
+        header_contrast = best_cr
 
     # Body text scheme against canvas bg (require >= 4.5:1 if possible)
     if contrast_ratio(bg_rgb, tx_rgb) >= 4.5:
@@ -835,8 +855,8 @@ def expand_span(span_id: str, spans_map: Dict[str, Dict[str, Any]]) -> Dict[str,
 # ---------------------------------------------------------------------------
 
 _NUM_TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9_])"
-    r"([+\-−–]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+\-]?\d+)?)"
+    r"(?<![A-Za-z0-9_.])"
+    r"([+\-−–]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[eE][+\-]?\d+)?)"
     r"(\s*(?:%|pp|pts|个百分点|百分点|×|x|X|倍|ms|us|μs|ns|sec|s|min|hr|h|GB|MB|KB|TB|GHz|MHz|kHz|Hz|mm|cm|km|m|kg|mg|g|mL|L|mW|kW|W|mV|V|mA|A|Pa|px|pt|dB|db|°C|tok/s|tokens/s|M|B|K))?"
     r"(?![A-Za-z0-9_])"
 )
@@ -980,12 +1000,20 @@ _WHITELIST_CONTEXT_PATTERNS = [
     re.compile(
         r"(?:Fig(?:ure)?s?\.?|Tab(?:le)?s?\.?|Sec(?:tion)?s?\.?|Eq(?:uation)?s?\.?|"
         r"Alg(?:orithm)?\.?|Appendix|App\.?|Slide|Page|Part|Step|Phase|Stage|Tier|Layer|Level|"
+        r"Master|Layout|Theme|Track|Group|Block|Branch|"
         r"图|表|第|页|节|步|阶段|公式|算法)\s*$",
         re.IGNORECASE,
     ),
     re.compile(r"(?:19\d\d|20[0-3]\d)$"),
     re.compile(r"(?:v|ver\.?)\s*$", re.IGNORECASE),
 ]
+
+
+_ASPECT_RATIO_RE = re.compile(r"\b(?:16:9|4:3|3:2|16:10|21:9|1:1)\b")
+_HYPHEN_MODIFIER_RE = re.compile(
+    r"^-(?:stage|stages|bit|bits|layer|layers|step|steps|way|shot|shots|fold|head|heads|class|classes|dim|gpu|gpus|token|tokens|slide|slides|page|pages|column|columns|col|cols|row|rows|master|masters|line|lines|minute|minutes|second|seconds)\b",
+    re.IGNORECASE,
+)
 
 
 def parse_number_value(raw: str) -> Tuple[Optional[float], str, int]:
@@ -999,7 +1027,11 @@ def parse_number_value(raw: str) -> Tuple[Optional[float], str, int]:
         val = float(num_s)
     except ValueError:
         return None, unit, 0
-    decimals = len(num_s.split(".", 1)[1].split("e")[0].split("E")[0]) if "." in num_s else 0
+    if "e" in num_s.lower():
+        # Scientific notation: encode precision from magnitude so 1e-5 != 2e-5
+        decimals = max(6, int(abs(math.floor(math.log10(abs(val))))) + 2) if val != 0 else 6
+    else:
+        decimals = len(num_s.split(".", 1)[1]) if "." in num_s else 0
     return val, unit, decimals
 
 
@@ -1007,25 +1039,28 @@ def extract_numbers_from_text(text: str, apply_whitelist: bool = False) -> List[
     out: List[Dict[str, Any]] = []
     if not text:
         return out
+    aspect_spans = [(am.start(), am.end()) for am in _ASPECT_RATIO_RE.finditer(text)]
     for m in _NUM_TOKEN_RE.finditer(text):
         num_part = m.group(1)
         unit_part = (m.group(2) or "").strip()
         raw = (num_part + (" " + unit_part if unit_part else "")).strip()
         start, end = m.start(), m.end()
         prefix = text[max(0, start - 20) : start]
-        suffix = text[end : min(len(text), end + 10)]
+        suffix = text[end : min(len(text), end + 16)]
 
         if apply_whitelist:
             if not unit_part and re.fullmatch(r"(?:19\d\d|20[0-3]\d)", num_part):
                 continue
             if not unit_part and any(p.search(prefix) for p in _WHITELIST_CONTEXT_PATTERNS):
                 continue
-            if not unit_part and re.match(r"^\s*(?:页|节|章|步|项|类|个|种|min|分钟|秒|s\b)", suffix):
+            if not unit_part and re.match(r"^\s*(?:页|节|章|步|项|类|个|种|分钟|秒|(?:slides?|pages?|minutes?|seconds?|parts?|sections?|steps?|stages?|layers?)\b)", suffix, re.IGNORECASE):
                 continue
             if not unit_part and re.match(r"^\s*[\)\.]\s+", suffix) and len(num_part) <= 2:
                 continue
-            # Ignore 16:9 / 4:3 aspect ratios
-            if not unit_part and (prefix.endswith(":") or suffix.startswith(":")):
+            if not unit_part and _HYPHEN_MODIFIER_RE.match(suffix):
+                continue
+            # Ignore ONLY true aspect ratios (16:9, 4:3, etc.), NEVER swallow sample sizes like n:128!
+            if not unit_part and any(a0 <= start and end <= a1 for a0, a1 in aspect_spans):
                 continue
 
         val, unit, decimals = parse_number_value(raw)
@@ -1060,10 +1095,17 @@ def numbers_equivalent(raw_a: str, raw_b: str, header_unit: str = "") -> bool:
         ua = ub
 
     if ua == ub:
-        tol = max(1e-6, 0.5 * (10 ** (-min(da, db))) if min(da, db) > 0 else 1e-4)
-        if abs(va - vb) <= tol:
+        mag = max(abs(va), abs(vb))
+        if mag == 0.0:
             return True
-        if abs(vb) > 1e-9 and abs(va - vb) / abs(vb) <= 1e-4:
+        # Scale-aware tolerance so 1e-5 != 2e-5 while 94.2 == 94.20 and 0.02 == .02
+        if mag < 1e-2:
+            return abs(va - vb) <= 1e-3 * mag
+        dec_tol = 0.5 * (10 ** (-min(da, db))) if min(da, db) > 0 else 1e-4
+        tol = min(dec_tol, 0.01 * mag) if mag < 0.2 else dec_tol
+        if abs(va - vb) <= max(1e-9, tol):
+            return True
+        if abs(va - vb) / mag <= 1e-4:
             return True
         return False
 
@@ -1106,11 +1148,16 @@ def lookup_table_cell_ex(
     table_ref: str,
     tables_index: List[Dict[str, Any]],
 ) -> Tuple[Optional[str], str, Optional[Dict[str, Any]]]:
-    """Lookup table cell by 'table_id:row_id:col_id' returning (cell_text, header_unit, meta)."""
-    parts = [p.strip() for p in str(table_ref or "").split(":")]
-    if len(parts) < 3:
-        return None, "", None
-    tid, rid, cid = parts[0], parts[1], parts[2]
+    """Lookup table cell by 'table_id:row_id:col_id' (or 'table_id[r,c]') returning (cell_text, header_unit, meta)."""
+    ref_s = str(table_ref or "").strip()
+    m_br = re.fullmatch(r"([A-Za-z0-9_\-]+)\[\s*([^,\]]+)\s*,\s*([^\]]+)\s*\]", ref_s)
+    if m_br:
+        tid, rid, cid = m_br.group(1).strip(), m_br.group(2).strip(), m_br.group(3).strip()
+    else:
+        parts = [p.strip() for p in ref_s.split(":")]
+        if len(parts) < 3:
+            return None, "", None
+        tid, rid, cid = parts[0], parts[1], parts[2]
     for tb in tables_index:
         if str(tb.get("table_id") or tb.get("id") or "") != tid:
             continue
@@ -1161,20 +1208,29 @@ def verify_derivation(
     if op not in ALLOWED_DERIVATION_OPS:
         return False, f"unsupported derivation op '{op}'"
 
-    result_raw = str(deriv.get("result") or deriv.get("value") or "").strip()
+    # Preserve numeric 0 (never treat 0 as missing!)
+    raw_res_val = deriv.get("result") if deriv.get("result") is not None else deriv.get("value")
+    if raw_res_val is None or str(raw_res_val).strip() == "":
+        return False, "missing derivation result"
+    result_raw = str(raw_res_val).strip()
     r_val, r_unit, r_dec = parse_number_value(result_raw)
     if r_val is None:
         return False, f"unparseable derivation result '{result_raw}'"
 
-    raw_inputs = deriv.get("inputs") or []
-    if len(raw_inputs) < 2:
+    raw_inputs = deriv.get("inputs")
+    if not isinstance(raw_inputs, list) or len(raw_inputs) < 2:
         return False, "derivation requires at least 2 inputs"
+    if op in ("ratio", "diff", "pct_change") and len(raw_inputs) != 2:
+        return False, f"binary op '{op}' requires exactly 2 inputs, got {len(raw_inputs)}"
 
     vals: List[float] = []
     units: List[str] = []
     for inp in raw_inputs:
         if isinstance(inp, dict):
-            iv_raw = str(inp.get("value") or "").strip()
+            raw_iv = inp.get("value")
+            if raw_iv is None or str(raw_iv).strip() == "":
+                return False, "derivation input missing value"
+            iv_raw = str(raw_iv).strip()
             sid = str(inp.get("span_id") or "").strip()
             tref = str(inp.get("table_ref") or "").strip()
             h_unit = ""
@@ -1198,10 +1254,11 @@ def verify_derivation(
         else:
             return False, "derivation inputs must be objects with value + span_id/table_ref"
 
-    # Dimensional compatibility check across inputs
+    # Dimensional compatibility check across inputs (reject mixing unit-bearing with unitless!)
     dims = [unit_dimension_and_factor(u) for u in units]
     non_empty_dims = {d for d, _ in dims if d}
-    if len(non_empty_dims) > 1:
+    has_empty_dim = any(not d for d, _ in dims)
+    if len(non_empty_dims) > 1 or (non_empty_dims and has_empty_dim):
         return False, f"incompatible dimensions in derivation inputs: {units}"
 
     # Convert all inputs to base unit of shared dimension
@@ -1216,7 +1273,6 @@ def verify_derivation(
         if r_unit and r_unit not in ("x", "%", ""):
             return False, f"ratio result has invalid unit '{r_unit}'"
         target = r_val / 100.0 if r_unit == "%" else r_val
-        # Strict relative tolerance (no flat 0.02 floor that would confuse 0.002 with 0.02!)
         round_tol = 0.5 * (10 ** (-max(r_dec, 1))) if abs(computed) >= 0.1 else 0.0
         tol = max(1e-6, 0.015 * abs(computed), min(round_tol, 0.05 * abs(computed)))
         if abs(computed - target) <= tol:
@@ -1228,17 +1284,21 @@ def verify_derivation(
         if abs(computed_base) > 1e-9 and abs(r_val) > 1e-9 and (computed_base > 0) != (r_val > 0):
             return False, f"diff sign mismatch: expected {computed_base:+.4g}, got {result_raw}"
         if shared_dim == "percent":
-            if r_unit not in ("pp", "%", ""):
-                return False, f"percent diff has incompatible unit '{r_unit}'"
+            # Percentage point difference MUST use 'pp' (reject misleading '%'!)
+            if r_unit != "pp":
+                return False, f"percent diff must use 'pp' (percentage points), got '{r_unit or 'unitless'}'"
             tol = max(0.05, 0.5 * (10 ** (-max(r_dec, 1))))
             if abs(computed_base - r_val) <= tol:
                 return True, "ok"
             return False, f"diff mismatch: expected {computed_base:+.4g} pp, got {result_raw}"
+        if shared_dim and not r_unit:
+            return False, f"diff result missing unit for dimension '{shared_dim}'"
         r_dim, r_fac = unit_dimension_and_factor(r_unit or first_unit)
         if shared_dim and r_dim and shared_dim != r_dim:
             return False, f"diff result dimension '{r_dim}' != input dimension '{shared_dim}'"
         computed_in_r = computed_base / r_fac
-        tol = max(1e-6, 0.015 * abs(computed_in_r), min(0.5 * (10 ** (-max(r_dec, 1))), 0.05 * max(abs(computed_in_r), 0.1)))
+        scale = abs(computed_in_r)
+        tol = max(1e-9, 0.015 * scale) if scale < 0.05 else max(1e-6, 0.015 * scale, min(0.5 * (10 ** (-max(r_dec, 1))), 0.05 * scale))
         if abs(computed_in_r - r_val) <= tol:
             return True, "ok"
         return False, f"diff mismatch: expected {computed_in_r:+.4g}, got {result_raw}"
@@ -1247,8 +1307,10 @@ def verify_derivation(
         if abs(base_vals[1]) < 1e-12:
             return False, "division by zero in pct_change"
         computed = (base_vals[0] - base_vals[1]) / base_vals[1] * 100.0
-        if r_unit not in ("%", ""):
-            return False, f"pct_change result should be %, got '{r_unit}'"
+        if abs(computed) > 1e-9 and abs(r_val) > 1e-9 and (computed > 0) != (r_val > 0):
+            return False, f"pct_change sign mismatch: expected {computed:+.3g}%, got {result_raw}"
+        if r_unit != "%":
+            return False, f"pct_change result must be %, got '{r_unit or 'unitless'}'"
         tol = max(0.1, 0.015 * abs(computed))
         if abs(computed - r_val) <= tol:
             return True, "ok"
@@ -1256,11 +1318,18 @@ def verify_derivation(
 
     if op in ("sum", "mean"):
         computed_base = sum(base_vals) if op == "sum" else sum(base_vals) / len(base_vals)
+        if shared_dim and not r_unit:
+            return False, f"{op} result missing unit for dimension '{shared_dim}'"
         r_dim, r_fac = unit_dimension_and_factor(r_unit or first_unit)
         if shared_dim and r_dim and shared_dim != r_dim:
             return False, f"{op} result dimension '{r_dim}' != input dimension '{shared_dim}'"
         computed_in_r = computed_base / r_fac
-        tol = max(0.02, 0.5 * (10 ** (-max(r_dec, 1))), 0.01 * abs(computed_in_r))
+        scale = abs(computed_in_r)
+        # Scale-aware tolerance: catches 0.001 s + 0.001 s = 0.02 s!
+        if scale < 0.05:
+            tol = max(1e-9, 0.015 * scale)
+        else:
+            tol = max(1e-6, 0.015 * scale, min(0.5 * (10 ** (-max(r_dec, 1))), 0.05 * scale))
         if abs(computed_in_r - r_val) <= tol:
             return True, "ok"
         return False, f"{op} mismatch: expected {computed_in_r:.4g}, got {result_raw}"
@@ -1612,12 +1681,12 @@ def _compute_safe_boxes(
     c_top = max(mt, tb["top"] + tb["height"] + 0.14) if title_ph else mt + 1.05
     c_bottom = slide_h - mb
 
-    # Reserve space for footer/slide-number/date placeholders at bottom
+    # Reserve space for footer/slide-number/date placeholders at bottom (NEVER let safe_content pierce footer!)
     for ph in placeholders:
         if ph["type"] in ("ftr", "sldNum", "dt") and ph.get("box_in"):
             b = ph["box_in"]
-            if b["top"] >= slide_h * 0.75:
-                c_bottom = min(c_bottom, max(c_top + 2.0, b["top"] - clr))
+            if b["top"] >= slide_h * 0.72:
+                c_bottom = min(c_bottom, b["top"] - clr)
 
     # Avoid all master/layout decorations
     t_left = tb["left"]
@@ -1640,10 +1709,8 @@ def _compute_safe_boxes(
             t_right = min(t_right, b["left"] - clr)
             c_right = min(c_right, b["left"] - clr)
         elif z == "top_right":
-            # Check vertical overlap with title band
             if b["top"] < t_bottom and (b["top"] + b["height"]) > t_top:
                 t_right = min(t_right, b["left"] - clr - 0.05)
-            # If logo dips into content top, push c_top below logo if small dip
             if (b["top"] + b["height"]) > c_top and (b["top"] + b["height"]) <= slide_h * 0.30:
                 c_top = max(c_top, b["top"] + b["height"] + clr)
         elif z == "top_left":
@@ -1655,11 +1722,31 @@ def _compute_safe_boxes(
             if b["top"] >= slide_h * 0.72:
                 c_bottom = min(c_bottom, b["top"] - clr)
 
-    # Ensure title box stays well-formed
-    t_w = max(3.5, t_right - t_left)
-    t_h = max(0.65, tb["height"])
-    if c_top < t_top + t_h + 0.12:
-        c_top = t_top + t_h + 0.12
+    # Ensure title box stays well-formed without exceeding right clearance
+    t_w = max(2.5, t_right - t_left)
+    t_h = max(0.60, tb["height"])
+    top_clear_y = mt
+    for deco in decorations:
+        b = deco["box_in"]
+        z = deco["zone"]
+        if z == "top_bar" or (z in ("top_left", "top_right") and (b["top"] + b["height"]) <= slide_h * 0.30):
+            top_clear_y = max(top_clear_y, b["top"] + b["height"] + clr)
+
+    # If title placeholder sits in the lower half (e.g. Picture with Caption layout), place content ABOVE title!
+    if title_ph and t_top > slide_h * 0.50 and (t_top - 0.12 - top_clear_y) >= 1.5:
+        c_top = top_clear_y
+        c_bottom = min(c_bottom, t_top - 0.12)
+    else:
+        if c_top < t_top + t_h + 0.12:
+            c_top = t_top + t_h + 0.12
+        # Never let safe_content pierce c_bottom (footer / bottom_bar)!
+        if c_bottom - c_top < 0.8:
+            c_top = max(top_clear_y, c_bottom - 0.8)
+
+    safe_c_w = max(2.5, c_right - c_left)
+    safe_c_h = max(0.4, round(c_bottom - c_top, 3))
+    if c_top + safe_c_h > c_bottom:
+        safe_c_h = max(0.2, c_bottom - c_top)
 
     safe_title = {
         "left": round(t_left, 3),
@@ -1670,8 +1757,8 @@ def _compute_safe_boxes(
     safe_content = {
         "left": round(c_left, 3),
         "top": round(c_top, 3),
-        "width": round(max(4.0, c_right - c_left), 3),
-        "height": round(max(2.4, c_bottom - c_top), 3),
+        "width": round(safe_c_w, 3),
+        "height": round(safe_c_h, 3),
     }
     return safe_title, safe_content
 
@@ -1790,12 +1877,31 @@ def parse_template_contract_stdlib(template_path: Path) -> Dict[str, Any]:
             if not l_parts:
                 l_parts = sorted(tgt for _, (rt, tgt) in m_rels.items() if rt == RELTYPE_LAYOUT)
 
+            # Per-master font resolution so multi-master templates preserve each master's own typography!
+            m_maj_lat = theme_info.get("major_latin") or "Calibri"
+            m_min_lat = theme_info.get("minor_latin") or m_maj_lat
+            m_maj_res, m_maj_sub, m_maj_met = resolve_latin_font(m_maj_lat, font_info)
+            m_min_res, m_min_sub, m_min_met = resolve_latin_font(m_min_lat, font_info)
+            m_font_res = {
+                "theme_major_latin": m_maj_lat,
+                "resolved_major_latin": m_maj_res or m_maj_lat,
+                "major_substituted": m_maj_sub,
+                "major_metric_compatible": m_maj_met,
+                "theme_minor_latin": m_min_lat,
+                "resolved_minor_latin": m_min_res or m_min_lat,
+                "minor_substituted": m_min_sub,
+                "minor_metric_compatible": m_min_met,
+                "cjk_font": font_info.get("cjk_font") or "Noto Sans CJK SC",
+                "fc_list_available": font_info.get("fc_list_available", False),
+            }
+
             masters_out.append(
                 {
                     "master_index": m_idx,
                     "master_path": m_path,
                     "theme_path": theme_path,
                     "theme": theme_info,
+                    "font_resolution": m_font_res,
                     "clr_map": clr_map,
                     "effective_bg_hex": m_palette["bg_hex"],
                     "is_dark_bg": m_palette["is_dark_bg"],
@@ -1830,7 +1936,9 @@ def parse_template_contract_stdlib(template_path: Path) -> Dict[str, Any]:
                 l_bg_hex = _resolve_bg_hex_from_csld(l_csld, theme_info["colors"], eff_clr_map) or m_bg_hex
                 l_palette = compute_theme_palette_roles(theme_info, eff_clr_map, bg_hex_override=l_bg_hex)
                 l_sp_tree = l_csld.find(f"{{{P_NS}}}spTree") if l_csld is not None else None
-                l_decorations = m_decorations + _extract_decorations_from_sptree(l_sp_tree, slide_w, slide_h, f"layout:{l_name}")
+                show_master_sp = l_root.attrib.get("showMasterSp", "1") != "0"
+                l_own_decorations = _extract_decorations_from_sptree(l_sp_tree, slide_w, slide_h, f"layout:{l_name}")
+                l_decorations = (m_decorations if show_master_sp else []) + l_own_decorations
 
                 for deco in l_decorations:
                     if deco["zone"] == "bottom_bar" and deco["text"] and deco["text"] not in template_footer_texts:
@@ -1896,6 +2004,8 @@ def parse_template_contract_stdlib(template_path: Path) -> Dict[str, Any]:
                         "name": l_name,
                         "ooxml_type": l_type_attr,
                         "kind": kind,
+                        "show_master_sp": show_master_sp,
+                        "font_resolution": m_font_res,
                         "effective_bg_hex": l_palette["bg_hex"],
                         "is_dark_bg": l_palette["is_dark_bg"],
                         "clr_map": eff_clr_map,
@@ -1930,11 +2040,15 @@ def parse_template_contract_stdlib(template_path: Path) -> Dict[str, Any]:
         "blank": _pick_layout(["title_only", "blank", "title_and_content"]),
     }
 
+    tpl_name = template_path.name if isinstance(template_path, Path) else str(getattr(template_path, "name", "in_memory.pptx"))
+    tpl_str = str(template_path) if isinstance(template_path, (str, Path)) else tpl_name
+    tpl_is_potx = tpl_name.lower().endswith(".potx")
+
     return {
         "schema_version": "1.0",
-        "template_file": template_path.name,
-        "template_path": str(template_path),
-        "is_potx": template_path.suffix.lower() == ".potx",
+        "template_file": tpl_name,
+        "template_path": tpl_str,
+        "is_potx": tpl_is_potx,
         "slide_size_in": {"width": slide_w, "height": slide_h, "aspect_ratio": aspect, "canvas_class": canvas_class},
         "sample_slide_count": sample_slide_count,
         "master_count": len(masters_out),
@@ -1964,19 +2078,89 @@ def parse_template_contract_stdlib(template_path: Path) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+DGM_NS = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+P14_NS = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+
+_RAW_FILENAME_CAPTION_RE = re.compile(
+    r"^(?:(?:picture|image|img|photo|graphic|object|shape|content\s+placeholder)\s*\d*|"
+    r"[A-Za-z0-9_\-\.]+\.(?:png|jpe?g|gif|bmp|svg|tiff?|webp))$",
+    re.IGNORECASE,
+)
+
+
+def is_raw_filename_caption(text: str) -> bool:
+    s = (text or "").strip()
+    if not s:
+        return True
+    return bool(_RAW_FILENAME_CAPTION_RE.match(s))
+
+
+def _iter_slide_elements_recursive(container: ET.Element) -> List[Tuple[str, ET.Element]]:
+    """Recursively yield (local_tag, element) unfolding p:grpSp and mc:AlternateContent."""
+    out: List[Tuple[str, ET.Element]] = []
+    for child in list(container):
+        local = child.tag.split("}", 1)[-1]
+        if local == "grpSp":
+            out.extend(_iter_slide_elements_recursive(child))
+        elif local == "AlternateContent":
+            chosen = child.find(f"{{{MC_NS}}}Choice")
+            if chosen is None:
+                chosen = child.find(f"{{{MC_NS}}}Fallback")
+            if chosen is not None:
+                out.extend(_iter_slide_elements_recursive(chosen))
+        elif local in ("sp", "pic", "graphicFrame", "cxnSp"):
+            out.append((local, child))
+    return out
+
+
+def _extract_cell_text_clean(tc: ET.Element) -> str:
+    """Concatenate runs cleanly within each paragraph without inserting spurious spaces inside words."""
+    paras: List[str] = []
+    for p_el in tc.findall(f".//{{{A_NS}}}p"):
+        line = "".join(t.text for t in p_el.findall(f".//{{{A_NS}}}t") if t.text)
+        if line.strip():
+            paras.append(line.strip())
+    return "\n".join(paras)
+
+
 def _extract_chart_summary(zf: zipfile.ZipFile, chart_path: str) -> Dict[str, Any]:
-    out: Dict[str, Any] = {"chart_path": chart_path, "title": "", "series": [], "categories": []}
+    out: Dict[str, Any] = {
+        "chart_path": chart_path,
+        "title": "",
+        "chart_types": [],
+        "degraded": False,
+        "degraded_reason": "",
+        "series": [],
+        "categories": [],
+    }
     if chart_path not in zf.namelist():
         return out
     try:
         root = ET.fromstring(zf.read(chart_path))
         t_el = root.find(f".//{{{C_NS}}}title")
         if t_el is not None:
-            out["title"] = " ".join(t.text.strip() for t in t_el.findall(f".//{{{A_NS}}}t") if t.text and t.text.strip())
+            out["title"] = "".join(t.text for t in t_el.findall(f".//{{{A_NS}}}t") if t.text).strip()
+        plot = root.find(f".//{{{C_NS}}}plotArea")
+        ctypes: List[str] = []
+        if plot is not None:
+            for ch in list(plot):
+                loc = ch.tag.split("}", 1)[-1]
+                if loc.endswith("Chart"):
+                    ctypes.append(loc)
+        out["chart_types"] = ctypes
+        if len(ctypes) > 1 or any(ct in ("scatterChart", "bubbleChart", "surfaceChart", "surface3DChart", "radarChart", "stockChart") for ct in ctypes):
+            out["degraded"] = True
+            out["degraded_reason"] = f"complex_chart_types:{','.join(ctypes)}"
         for ser in root.findall(f".//{{{C_NS}}}ser"):
-            s_name = " ".join(t.text.strip() for t in ser.findall(f".//{{{C_NS}}}tx//{{{C_NS}}}v") if t.text and t.text.strip())
+            s_name = "".join(t.text for t in ser.findall(f".//{{{C_NS}}}tx//{{{C_NS}}}v") if t.text).strip()
             vals = [v.text.strip() for v in ser.findall(f".//{{{C_NS}}}val//{{{C_NS}}}v") if v.text and v.text.strip()]
+            if not vals:
+                vals = [v.text.strip() for v in ser.findall(f".//{{{C_NS}}}yVal//{{{C_NS}}}v") if v.text and v.text.strip()]
             cats = [v.text.strip() for v in ser.findall(f".//{{{C_NS}}}cat//{{{C_NS}}}v") if v.text and v.text.strip()]
+            if not cats:
+                cats = [v.text.strip() for v in ser.findall(f".//{{{C_NS}}}xVal//{{{C_NS}}}v") if v.text and v.text.strip()]
             if cats and not out["categories"]:
                 out["categories"] = cats
             out["series"].append({"name": s_name, "values": vals})
@@ -1990,14 +2174,15 @@ def extract_source_deck_full(
     img_out_dir: Path,
     source_rel_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Losslessly extract ALL slides 1..N from a source .pptx deck:
-    titles, subtitles, bullets, native tables, embedded images (copied to img_out_dir),
-    charts, speaker notes, and footers."""
+    """Losslessly extract ALL slides 1..N from a source .pptx deck including grouped shapes,
+    mc:AlternateContent, merged table topology, blank table rows, image srcRect + sha256,
+    charts, degraded complex objects, speaker notes, and footers."""
     img_out_dir.mkdir(parents=True, exist_ok=True)
-    rel_label = source_rel_name or deck_path.name
+    rel_label = source_rel_name or (deck_path.name if isinstance(deck_path, Path) else str(getattr(deck_path, "name", "source.pptx")))
     slides_out: List[Dict[str, Any]] = []
     all_images: List[Dict[str, Any]] = []
     all_tables: List[Dict[str, Any]] = []
+    all_degraded: List[Dict[str, Any]] = []
 
     with zipfile.ZipFile(deck_path, "r") as zf:
         names = set(zf.namelist())
@@ -2025,7 +2210,6 @@ def extract_source_deck_full(
             s_root = ET.fromstring(zf.read(s_path))
             s_rels = _read_rels_map(zf, s_path)
 
-            # Layout name
             layout_name = ""
             for _, (rt, tgt) in s_rels.items():
                 if rt == RELTYPE_LAYOUT and tgt in names:
@@ -2044,116 +2228,153 @@ def extract_source_deck_full(
             slide_tables: List[Dict[str, Any]] = []
             slide_images: List[Dict[str, Any]] = []
             slide_charts: List[Dict[str, Any]] = []
+            slide_degraded: List[Dict[str, Any]] = []
 
             sp_tree = s_root.find(f"{{{P_NS}}}cSld/{{{P_NS}}}spTree")
             if sp_tree is not None:
-                # 1. Text shapes
-                for sp in sp_tree.findall(f"{{{P_NS}}}sp"):
-                    ph = sp.find(f"{{{P_NS}}}nvSpPr/{{{P_NS}}}nvPr/{{{P_NS}}}ph")
-                    ptype = ph.attrib.get("type", "") if ph is not None else ""
-                    paras = []
-                    for p_el in sp.findall(f".//{{{A_NS}}}p"):
-                        # Skip bare slide number fields
-                        if p_el.find(f".//{{{A_NS}}}fld[@type='slidenum']") is not None:
+                elems = _iter_slide_elements_recursive(sp_tree)
+                pic_seq = 0
+                for tag_kind, el in elems:
+                    if tag_kind == "sp":
+                        # Detect OMML equations inside shape
+                        if el.find(f".//{{{M_NS}}}oMath") is not None or el.find(f".//{{{M_NS}}}oMathPara") is not None:
+                            eq_txt = "".join(t.text for t in el.findall(f".//{{{M_NS}}}t") if t.text).strip()
+                            d_rec = {"slide_index": s_num, "kind": "omml_equation", "degraded": True, "summary": eq_txt[:120]}
+                            slide_degraded.append(d_rec)
+                            all_degraded.append(d_rec)
+                        ph = el.find(f"{{{P_NS}}}nvSpPr/{{{P_NS}}}nvPr/{{{P_NS}}}ph")
+                        ptype = ph.attrib.get("type", "") if ph is not None else ""
+                        paras = []
+                        for p_el in el.findall(f".//{{{A_NS}}}p"):
+                            if p_el.find(f".//{{{A_NS}}}fld[@type='slidenum']") is not None:
+                                continue
+                            line = "".join(t.text for t in p_el.findall(f".//{{{A_NS}}}t") if t.text).strip()
+                            if not line:
+                                line = "".join(t.text for t in p_el.findall(f".//{{{M_NS}}}t") if t.text).strip()
+                            if line:
+                                paras.append(line)
+                        if not paras:
                             continue
-                        line = "".join(t.text for t in p_el.findall(f".//{{{A_NS}}}t") if t.text).strip()
-                        if line:
-                            paras.append(line)
-                    if not paras:
-                        continue
-                    if ptype in ("title", "ctrTitle") and not title:
-                        title = " ".join(paras)
-                    elif ptype == "subTitle" and not subtitle:
-                        subtitle = "\n".join(paras)
-                    elif ptype in ("ftr", "dt", "sldNum"):
-                        if ptype == "ftr":
-                            footer_text = " ".join(paras)
-                    else:
-                        x, y, _, _ = _et_xfrm_inches(sp)
-                        text_blocks.append((y if y is not None else 9.9, x if x is not None else 0.0, paras))
+                        if ptype in ("title", "ctrTitle") and not title:
+                            title = " ".join(paras)
+                        elif ptype == "subTitle" and not subtitle:
+                            subtitle = "\n".join(paras)
+                        elif ptype in ("ftr", "dt", "sldNum"):
+                            if ptype == "ftr":
+                                footer_text = " ".join(paras)
+                        else:
+                            x, y, _, _ = _et_xfrm_inches(el)
+                            text_blocks.append((y if y is not None else 9.9, x if x is not None else 0.0, paras))
 
-                # Sort non-title text blocks top-to-bottom, left-to-right
+                    elif tag_kind == "graphicFrame":
+                        # SmartArt detection
+                        if el.find(f".//{{{DGM_NS}}}relIds") is not None:
+                            d_rec = {"slide_index": s_num, "kind": "smartart", "degraded": True, "summary": "Embedded SmartArt diagram cannot be natively reconstructed"}
+                            slide_degraded.append(d_rec)
+                            all_degraded.append(d_rec)
+                        tbl = el.find(f".//{{{A_NS}}}tbl")
+                        if tbl is not None:
+                            raw_rows: List[List[str]] = []
+                            merges: List[Dict[str, Any]] = []
+                            for r_i, tr in enumerate(tbl.findall(f"{{{A_NS}}}tr")):
+                                row_cells = []
+                                for c_i, tc in enumerate(tr.findall(f"{{{A_NS}}}tc")):
+                                    row_cells.append(_extract_cell_text_clean(tc))
+                                    m_info: Dict[str, Any] = {}
+                                    for ma in ("gridSpan", "rowSpan", "hMerge", "vMerge"):
+                                        if ma in tc.attrib:
+                                            m_info[ma] = tc.attrib[ma]
+                                    if m_info:
+                                        merges.append({"row": r_i, "col": c_i, **m_info})
+                                # Preserve blank rows (do NOT drop empty rows inside a non-empty table!)
+                                raw_rows.append(row_cells)
+                            if raw_rows and any(any(c for c in r) for r in raw_rows):
+                                tid = f"MT{s_num}_{len(slide_tables) + 1}"
+                                headers = raw_rows[0]
+                                body_rows = raw_rows[1:] if len(raw_rows) > 1 else []
+                                t_rec: Dict[str, Any] = {
+                                    "table_id": tid,
+                                    "source_slide": s_num,
+                                    "source_file": rel_label,
+                                    "headers": headers,
+                                    "rows": body_rows,
+                                    "col_ids": [f"c{i}" for i in range(len(headers))],
+                                    "row_ids": [f"r{i}" for i in range(len(body_rows))],
+                                    "merges": merges,
+                                }
+                                slide_tables.append(t_rec)
+                                all_tables.append(t_rec)
+
+                        chart_el = el.find(f".//{{{C_NS}}}chart")
+                        if chart_el is not None:
+                            crid = chart_el.attrib.get(f"{{{R_NS}}}id", "")
+                            if crid in s_rels:
+                                csum = _extract_chart_summary(zf, s_rels[crid][1])
+                                slide_charts.append(csum)
+                                if csum.get("degraded"):
+                                    d_rec = {"slide_index": s_num, "kind": "complex_chart", "degraded": True, "summary": csum.get("degraded_reason", "")}
+                                    slide_degraded.append(d_rec)
+                                    all_degraded.append(d_rec)
+
+                    elif tag_kind == "pic":
+                        pic_seq += 1
+                        blip = el.find(f".//{{{A_NS}}}blip")
+                        if blip is None:
+                            continue
+                        rid = blip.attrib.get(f"{{{R_NS}}}embed", "")
+                        if rid not in s_rels:
+                            continue
+                        media_path = s_rels[rid][1]
+                        if media_path not in names:
+                            continue
+                        img_bytes = zf.read(media_path)
+                        ext = posixpath.splitext(media_path)[1].lower() or ".png"
+                        if ext not in (".png", ".jpg", ".jpeg", ".gif", ".bmp"):
+                            continue
+                        w_px, h_px = read_image_size_bytes(img_bytes)
+                        if w_px <= 0 or h_px <= 0:
+                            continue
+                        # Preserve srcRect crop metadata (1/100000 units)
+                        src_rect_el = el.find(f".//{{{A_NS}}}srcRect")
+                        src_rect: Dict[str, int] = {}
+                        if src_rect_el is not None:
+                            for side in ("l", "t", "r", "b"):
+                                if side in src_rect_el.attrib and str(src_rect_el.attrib[side]).lstrip("-").isdigit():
+                                    src_rect[side] = int(src_rect_el.attrib[side])
+                        eff_w = max(1.0, w_px * (1.0 - (src_rect.get("l", 0) + src_rect.get("r", 0)) / 100000.0))
+                        eff_h = max(1.0, h_px * (1.0 - (src_rect.get("t", 0) + src_rect.get("b", 0)) / 100000.0))
+                        fig_id = f"MF{s_num}_{pic_seq}"
+                        out_file = img_out_dir / f"s{s_num:02d}_img{pic_seq}{ext}"
+                        atomic_write_bytes(out_file, img_bytes)
+                        c_nv = el.find(f"{{{P_NS}}}nvPicPr/{{{P_NS}}}cNvPr")
+                        raw_descr = ""
+                        if c_nv is not None:
+                            raw_descr = (c_nv.attrib.get("descr") or c_nv.attrib.get("name") or "").strip()
+                        # Filter out raw filenames like 'src_wide.jpg' or 'Picture 3' from visible captions!
+                        clean_cap = "" if is_raw_filename_caption(raw_descr) else raw_descr
+                        img_rec: Dict[str, Any] = {
+                            "id": fig_id,
+                            "source_slide": s_num,
+                            "source_file": rel_label,
+                            "media_part": media_path,
+                            "image_path": str(out_file),
+                            "sha256": sha256_bytes(img_bytes),
+                            "width_px": w_px,
+                            "height_px": h_px,
+                            "aspect_ratio": round(eff_w / eff_h, 3),
+                            "src_rect": src_rect,
+                            "caption": clean_cap,
+                        }
+                        slide_images.append(img_rec)
+                        all_images.append(img_rec)
+
                 text_blocks.sort(key=lambda t: (round(t[0], 1), round(t[1], 1)))
-                # If no explicit title placeholder was found, promote top-most short block
                 bullets: List[str] = []
                 for idx_b, (by, _, paras) in enumerate(text_blocks):
                     if not title and idx_b == 0 and by < 1.8 and len(paras) == 1 and len(paras[0]) <= 120:
                         title = paras[0]
                     else:
                         bullets.extend(paras)
-
-                # 2. Native tables & charts inside graphicFrame
-                for gf in sp_tree.findall(f"{{{P_NS}}}graphicFrame"):
-                    tbl = gf.find(f".//{{{A_NS}}}tbl")
-                    if tbl is not None:
-                        raw_rows: List[List[str]] = []
-                        for tr in tbl.findall(f"{{{A_NS}}}tr"):
-                            row_cells = []
-                            for tc in tr.findall(f"{{{A_NS}}}tc"):
-                                cell_txt = " ".join(
-                                    t.text.strip() for t in tc.findall(f".//{{{A_NS}}}t") if t.text and t.text.strip()
-                                )
-                                row_cells.append(cell_txt)
-                            if any(c for c in row_cells):
-                                raw_rows.append(row_cells)
-                        if raw_rows:
-                            tid = f"MT{s_num}_{len(slide_tables) + 1}"
-                            headers = raw_rows[0]
-                            body_rows = raw_rows[1:] if len(raw_rows) > 1 else []
-                            t_rec = {
-                                "table_id": tid,
-                                "source_slide": s_num,
-                                "source_file": rel_label,
-                                "headers": headers,
-                                "rows": body_rows,
-                                "col_ids": [f"c{i}" for i in range(len(headers))],
-                                "row_ids": [f"r{i}" for i in range(len(body_rows))],
-                            }
-                            slide_tables.append(t_rec)
-                            all_tables.append(t_rec)
-
-                    chart_el = gf.find(f".//{{{C_NS}}}chart")
-                    if chart_el is not None:
-                        crid = chart_el.attrib.get(f"{{{R_NS}}}id", "")
-                        if crid in s_rels:
-                            slide_charts.append(_extract_chart_summary(zf, s_rels[crid][1]))
-
-                # 3. Embedded images (<p:pic>) copied losslessly
-                for pic_idx, pic in enumerate(sp_tree.findall(f"{{{P_NS}}}pic"), start=1):
-                    blip = pic.find(f".//{{{A_NS}}}blip")
-                    if blip is None:
-                        continue
-                    rid = blip.attrib.get(f"{{{R_NS}}}embed", "")
-                    if rid not in s_rels:
-                        continue
-                    media_path = s_rels[rid][1]
-                    if media_path not in names:
-                        continue
-                    img_bytes = zf.read(media_path)
-                    ext = posixpath.splitext(media_path)[1].lower() or ".png"
-                    if ext not in (".png", ".jpg", ".jpeg", ".gif", ".bmp"):
-                        continue
-                    w_px, h_px = read_image_size_bytes(img_bytes)
-                    fig_id = f"MF{s_num}_{pic_idx}"
-                    out_file = img_out_dir / f"s{s_num:02d}_img{pic_idx}{ext}"
-                    atomic_write_bytes(out_file, img_bytes)
-                    c_nv = pic.find(f"{{{P_NS}}}nvPicPr/{{{P_NS}}}cNvPr")
-                    descr = ""
-                    if c_nv is not None:
-                        descr = (c_nv.attrib.get("descr") or c_nv.attrib.get("name") or "").strip()
-                    img_rec = {
-                        "id": fig_id,
-                        "source_slide": s_num,
-                        "source_file": rel_label,
-                        "media_part": media_path,
-                        "image_path": str(out_file),
-                        "width_px": w_px,
-                        "height_px": h_px,
-                        "aspect_ratio": round(w_px / max(1, h_px), 3),
-                        "caption": descr,
-                    }
-                    slide_images.append(img_rec)
-                    all_images.append(img_rec)
             else:
                 bullets = []
 
@@ -2194,6 +2415,7 @@ def extract_source_deck_full(
                     "tables": slide_tables,
                     "images": slide_images,
                     "charts": slide_charts,
+                    "degraded_objects": slide_degraded,
                     "speaker_notes": notes_text,
                     "footer_text": footer_text,
                 }
@@ -2206,6 +2428,7 @@ def extract_source_deck_full(
         "slide_count": len(slides_out),
         "total_tables": len(all_tables),
         "total_images": len(all_images),
+        "degraded_objects": all_degraded,
         "slides": slides_out,
         "images": all_images,
         "tables": all_tables,
@@ -2257,7 +2480,7 @@ def get_python_pptx_layout(prs: Any, layout_info: Dict[str, Any]) -> Any:
 
 
 def delete_all_slides_clean(prs: Any) -> int:
-    """Delete all template sample slides including their relationships cleanly."""
+    """Delete all template sample slides including relationships, custShowLst, and p14:sectionLst refs."""
     sld_id_lst = prs.slides._sldIdLst
     count = 0
     for sld_id in list(sld_id_lst):
@@ -2268,6 +2491,15 @@ def delete_all_slides_clean(prs: Any) -> int:
             pass
         sld_id_lst.remove(sld_id)
         count += 1
+    # Prune stale custom show & PowerPoint 2010 section slide-ID references
+    pres_el = prs._element
+    cust = pres_el.find(f"{{{P_NS}}}custShowLst")
+    if cust is not None:
+        pres_el.remove(cust)
+    for ext_lst in list(pres_el.findall(f"{{{P_NS}}}extLst")):
+        for ext in list(ext_lst):
+            if ext.find(f".//{{{P14_NS}}}sectionLst") is not None:
+                ext_lst.remove(ext)
     return count
 
 
@@ -2988,7 +3220,8 @@ def _make_stdlib_table(
 
     all_rows = [list(headers)] + [list(r) for r in rows]
     n_rows = max(1, len(all_rows))
-    row_h_emu = max(int(0.32 * EMU_PER_INCH), int(round((box["height"] / n_rows) * EMU_PER_INCH)))
+    # Respect container box height cleanly (do NOT force 0.32 in minimum that overflows compact boxes!)
+    row_h_emu = max(int(0.18 * EMU_PER_INCH), int(round((box["height"] / n_rows) * EMU_PER_INCH)))
 
     for r_idx, row_vals in enumerate(all_rows):
         is_hdr = r_idx == 0
@@ -3166,6 +3399,15 @@ def build_pptx_stdlib(
         before_tags = {f"{{{P_NS}}}sldSz", f"{{{P_NS}}}notesSz", f"{{{P_NS}}}defaultTextStyle", f"{{{P_NS}}}extLst"}
         idx = next((i for i, c in enumerate(list(pres_root)) if c.tag in before_tags), len(pres_root))
         pres_root.insert(idx, sld_id_lst)
+
+    # Prune stale custShowLst & p14:sectionLst references to removed sample slides
+    cust = pres_root.find(f"{{{P_NS}}}custShowLst")
+    if cust is not None:
+        pres_root.remove(cust)
+    for ext_lst in list(pres_root.findall(f"{{{P_NS}}}extLst")):
+        for ext in list(ext_lst):
+            if ext.find(f".//{{{P14_NS}}}sectionLst") is not None:
+                ext_lst.remove(ext)
 
     for rel in list(pres_rels_root.findall(f"{{{REL_NS}}}Relationship")):
         if rel.attrib.get("Id") in old_slide_rids or rel.attrib.get("Type") == RELTYPE_SLIDE:
@@ -3503,6 +3745,47 @@ def read_back_pptx_detailed(pptx_path: Path) -> Dict[str, Any]:
     with zf:
         result["valid_zip"] = True
         names = set(zf.namelist())
+        # Strict OPC package manifest & root rels verification
+        if "[Content_Types].xml" not in names:
+            result["opc_errors"].append("missing [Content_Types].xml")
+        else:
+            try:
+                ET.fromstring(zf.read("[Content_Types].xml"))
+            except Exception as exc:
+                result["opc_errors"].append(f"invalid [Content_Types].xml: {exc}")
+
+        if "_rels/.rels" not in names:
+            result["opc_errors"].append("missing _rels/.rels")
+        else:
+            try:
+                root_rels = _read_rels_map(zf, "")
+                has_office_doc = any(
+                    rt.endswith("/officeDocument") and tgt in names
+                    for _, (rt, tgt) in root_rels.items()
+                )
+                if not has_office_doc:
+                    result["opc_errors"].append("_rels/.rels missing valid officeDocument target")
+            except Exception as exc:
+                result["opc_errors"].append(f"invalid _rels/.rels: {exc}")
+
+        # Verify ALL internal .rels targets exist in zip
+        for part_n in sorted(names):
+            if part_n.endswith(".rels"):
+                src_p = "" if part_n == "_rels/.rels" else posixpath.normpath(posixpath.join(posixpath.dirname(posixpath.dirname(part_n)), posixpath.basename(part_n)[:-5]))
+                try:
+                    rroot = ET.fromstring(zf.read(part_n))
+                    for rel in rroot.findall(f"{{{REL_NS}}}Relationship"):
+                        if rel.attrib.get("TargetMode", "").lower() == "external":
+                            continue
+                        rtgt = rel.attrib.get("Target", "")
+                        if not rtgt:
+                            continue
+                        resolved = rtgt.lstrip("/") if not src_p else _resolve_rel_target(src_p, rtgt)
+                        if resolved not in names:
+                            result["opc_errors"].append(f"dangling rel in {part_n}: {rtgt} -> {resolved}")
+                except Exception as exc:
+                    result["opc_errors"].append(f"invalid rels XML {part_n}: {exc}")
+
         if "ppt/presentation.xml" not in names:
             result["opc_errors"].append("missing ppt/presentation.xml")
             return result
@@ -3589,30 +3872,36 @@ def read_back_pptx_detailed(pptx_path: Path) -> Dict[str, Any]:
             tables_out: List[Dict[str, Any]] = []
             contrast_checks: List[Dict[str, Any]] = []
             all_texts: List[str] = []
+            body_texts: List[str] = []
+            slide_show_master_sp = s_root.attrib.get("showMasterSp", "1") != "0"
 
             if sp_tree is not None:
                 for sp in sp_tree.findall(f"{{{P_NS}}}sp"):
                     ph = sp.find(f"{{{P_NS}}}nvSpPr/{{{P_NS}}}nvPr/{{{P_NS}}}ph")
+                    has_explicit_idx = (ph is not None) and (ph.attrib.get("idx") is not None)
                     ptype = ph.attrib.get("type", "obj") if ph is not None else ""
                     pidx = int(ph.attrib.get("idx", "0")) if (ph is not None and str(ph.attrib.get("idx", "")).isdigit()) else (0 if ph is not None else None)
                     c_nv = sp.find(f"{{{P_NS}}}nvSpPr/{{{P_NS}}}cNvPr")
                     sname = c_nv.attrib.get("name", "") if c_nv is not None else ""
 
-                    # Check raw xfrm for cy=0 collapse
+                    # Check raw xfrm for cy=0 collapse (NEVER inherit geometry for an explicit cy=0 xfrm!)
                     xfrm = sp.find(f"{{{P_NS}}}spPr/{{{A_NS}}}xfrm")
                     x, y, w, h = _et_xfrm_inches(sp)
-                    if xfrm is not None and (w is not None and h is not None) and (w <= 0.001 or h <= 0.001):
+                    is_collapsed_xfrm = xfrm is not None and (w is None or h is None or w <= 0.001 or h <= 0.001)
+                    if is_collapsed_xfrm:
                         cy_zero_count += 1
                     box = {"left": x, "top": y, "width": w, "height": h} if (x is not None and w is not None and w > 0.001 and h > 0.001) else None
-                    # Inherit geometry from layout by idx first, then type (ECMA-376)
+                    # Inherit geometry from layout strictly: explicit idx must match ph_by_idx!
                     if box is None and ph is not None and xfrm is None:
-                        inherited = (ph_by_idx.get(pidx) if pidx is not None else None) or ph_by_type.get(ptype)
+                        inherited = ph_by_idx.get(pidx) if has_explicit_idx else (ph_by_idx.get(pidx) or ph_by_type.get(ptype))
                         if inherited and inherited.get("box_in"):
                             box = dict(inherited["box_in"])
 
                     txt = _extract_all_text_et(sp)
                     if txt:
                         all_texts.append(txt)
+                        if ptype not in ("title", "ctrTitle", "ftr", "sldNum", "dt") and sname not in ("TitleBox", "Eyebrow", "AccentBar", "TakeawayBar"):
+                            body_texts.append(txt)
 
                     if ph is not None and ptype == "ftr":
                         has_footer_ph = True
@@ -3675,11 +3964,14 @@ def read_back_pptx_detailed(pptx_path: Path) -> Dict[str, Any]:
                         if txt:
                             title_text = txt.replace("\n", " ")
                             title_box = box
-                            # True placeholder binding requires valid layout + matching layout placeholder!
-                            matched_lay_ph = bool(lay_info) and (
-                                (pidx is not None and pidx in ph_by_idx) or (ptype in ph_by_type)
-                            )
-                            title_from_ph = (ph is not None) and matched_lay_ph
+                            # Strict placeholder binding: explicit idx (e.g. idx=999) MUST exist in layout ph_by_idx!
+                            if not lay_info or ph is None:
+                                matched_lay_ph = False
+                            elif has_explicit_idx:
+                                matched_lay_ph = pidx in ph_by_idx
+                            else:
+                                matched_lay_ph = (pidx in ph_by_idx) or (ptype in ph_by_type)
+                            title_from_ph = matched_lay_ph
                             title_ph_idx = pidx
                     elif box is not None and ptype not in ("ftr", "sldNum", "dt") and sname not in ("AccentBar", "TakeawayBar"):
                         content_boxes.append({"name": sname or ptype, "box_in": box, "has_text": bool(txt)})
@@ -3693,8 +3985,11 @@ def read_back_pptx_detailed(pptx_path: Path) -> Dict[str, Any]:
                     rid = blip.attrib.get(f"{{{R_NS}}}embed", "") if blip is not None else ""
                     w_px, h_px = 0, 0
                     distortion = 0.0
+                    img_sha = ""
                     if rid in s_rels and s_rels[rid][1] in names:
-                        w_px, h_px = read_image_size_bytes(zf.read(s_rels[rid][1]))
+                        img_raw = zf.read(s_rels[rid][1])
+                        img_sha = sha256_bytes(img_raw)
+                        w_px, h_px = read_image_size_bytes(img_raw)
                         if w_px <= 0 or h_px <= 0:
                             result["opc_errors"].append(f"slide {s_num} corrupt/unreadable image header for rId {rid}")
                         elif w and h and w > 0.001 and h > 0.001:
@@ -3711,6 +4006,7 @@ def read_back_pptx_detailed(pptx_path: Path) -> Dict[str, Any]:
                     images_out.append(
                         {
                             "name": pname,
+                            "sha256": img_sha,
                             "box_in": ibox,
                             "native_px": [w_px, h_px],
                             "aspect_distortion": round(distortion, 4),
@@ -3731,7 +4027,7 @@ def read_back_pptx_detailed(pptx_path: Path) -> Dict[str, Any]:
                     for r_idx, tr in enumerate(tbl.findall(f"{{{A_NS}}}tr")):
                         row_vals = []
                         for tc in tr.findall(f"{{{A_NS}}}tc"):
-                            cell_txt = " ".join(t.text.strip() for t in tc.findall(f".//{{{A_NS}}}t") if t.text and t.text.strip())
+                            cell_txt = _extract_cell_text_clean(tc)
                             row_vals.append(cell_txt)
                             tc_bg = bg_rgb
                             tc_sf = tc.find(f"{{{A_NS}}}tcPr/{{{A_NS}}}solidFill")
@@ -3785,9 +4081,10 @@ def read_back_pptx_detailed(pptx_path: Path) -> Dict[str, Any]:
                         pass
                     break
 
-            # Master decoration clearance check
+            # Master decoration clearance check (skip master decorations if showMasterSp="0" on slide!)
             deco_collisions: List[Dict[str, Any]] = []
-            decos = lay_info.get("decorations") or []
+            raw_decos = lay_info.get("decorations") or []
+            decos = [d for d in raw_decos if slide_show_master_sp or not str(d.get("source_layer", "")).startswith("master:")]
             check_boxes = list(content_boxes)
             if title_box:
                 check_boxes.append({"name": "title", "box_in": title_box})
@@ -3833,6 +4130,7 @@ def read_back_pptx_detailed(pptx_path: Path) -> Dict[str, Any]:
                     "images": images_out,
                     "tables": tables_out,
                     "notes": notes_text,
+                    "body_text": "\n".join(body_texts),
                     "all_text": "\n".join(all_texts),
                     "contrast_checks": contrast_checks,
                     "min_contrast": min((c["contrast"] for c in contrast_checks), default=None),
@@ -3851,15 +4149,21 @@ def read_back_pptx_detailed(pptx_path: Path) -> Dict[str, Any]:
 
 
 def sanitize_rel_output_path(raw: str, default_name: str = "") -> str:
+    """Normalize a relative output path inside /app/output; preserve Unicode & multi-dot names; block escapes."""
     s = str(raw or "").strip().replace("\\", "/")
     if not s:
+        return default_name
+    # Explicitly reject paths clearly pointing to /input or /app/work
+    if s.startswith(("/input/", "input/", "/app/work/", "app/work/")):
         return default_name
     for prefix in ("/app/output/", "app/output/", "./output/", "output/", "./"):
         if s.startswith(prefix):
             s = s[len(prefix) :]
-    s = s.lstrip("/")
+            break
+    if s.startswith("/"):
+        return default_name
     norm = posixpath.normpath(s)
-    if norm in ("", ".", "..") or norm.startswith("../"):
+    if norm in ("", ".", "..") or norm.startswith("../") or "/../" in norm:
         return default_name
     return norm
 
@@ -3872,79 +4176,117 @@ def parse_output_contract(case_data: Dict[str, Any], task_text: str) -> Dict[str
     required_fields = list(schema.get("required") or []) if isinstance(schema, dict) else []
     additional_allowed = schema.get("additionalProperties", True) if isinstance(schema, dict) else True
 
-    # Status enum
     status_enum: List[str] = []
     if isinstance(props, dict) and isinstance(props.get("status"), dict):
         if isinstance(props["status"].get("enum"), list):
             status_enum = [str(x) for x in props["status"]["enum"]]
 
-    # Expected relative paths for pptx / pdf / pngs / reports
     pptx_rel = "presentation.pptx"
     pdf_rel = "presentation.pdf"
     previews_rel = "previews"
+    explicit_pptx = False
+    explicit_pdf = False
 
-    candidates = []
+    candidates: List[str] = []
     if isinstance(oc, dict):
         for k in ("pptx_path", "presentation_path", "deck_path", "output_pptx", "deliverable_pptx"):
             if isinstance(oc.get(k), str) and oc[k].strip():
-                pptx_rel = sanitize_rel_output_path(oc[k], pptx_rel)
+                clean = sanitize_rel_output_path(oc[k])
+                if clean:
+                    pptx_rel = clean
+                    explicit_pptx = True
         for k in ("pdf_path", "preview_pdf", "output_pdf", "render_pdf"):
             if isinstance(oc.get(k), str) and oc[k].strip():
-                pdf_rel = sanitize_rel_output_path(oc[k], pdf_rel)
+                clean = sanitize_rel_output_path(oc[k])
+                if clean:
+                    pdf_rel = clean
+                    explicit_pdf = True
         for k in ("previews_dir", "png_dir"):
             if isinstance(oc.get(k), str) and oc[k].strip():
-                previews_rel = sanitize_rel_output_path(oc[k], previews_rel)
+                clean = sanitize_rel_output_path(oc[k])
+                if clean:
+                    previews_rel = clean
         for req_f in oc.get("required_files") or oc.get("expected_files") or []:
             if isinstance(req_f, str):
                 candidates.append(req_f)
             elif isinstance(req_f, dict) and isinstance(req_f.get("path"), str):
                 candidates.append(req_f["path"])
 
-    # Also scan task_text for explicit relative paths like exports/talk.pptx or review.pdf
-    for m in re.finditer(r"(?:/app/output/|output/)?([A-Za-z0-9_\-/]+\.(?:pptx|pdf))", task_text or ""):
-        cand = m.group(1)
-        if not cand.startswith("input/") and "template" not in cand.lower() and "source" not in cand.lower():
-            candidates.append(cand)
+    # Only scan task_text lines with EXPLICIT output context (never misread "Read /input/paper.pdf" as output!)
+    out_ctx_re = re.compile(
+        r"(?:/app/output/|output/|save(?:\s+\w+){0,3}\s+to|write(?:\s+\w+){0,3}\s+to|export(?:\s+\w+){0,3}\s+to|"
+        r"deliver(?:able)?|generate(?:\s+\w+){0,3}\s+at|输出|保存|导出|交付|生成)",
+        re.IGNORECASE,
+    )
+    path_tok_re = re.compile(r"(?:/app/output/|output/)?([^\s\"'`<>|*?()\[\],;；。]+\.(?:pptx|pdf))", re.IGNORECASE)
+    for line in (task_text or "").splitlines():
+        if not out_ctx_re.search(line):
+            continue
+        for m in path_tok_re.finditer(line):
+            raw_cand = m.group(0)
+            if raw_cand.startswith(("/input/", "input/")):
+                continue
+            cand = m.group(1)
+            if "template" not in cand.lower() and "source" not in cand.lower():
+                candidates.append(cand)
 
     for c in candidates:
         clean = sanitize_rel_output_path(c)
-        if clean.endswith(".pptx") and pptx_rel == "presentation.pptx":
+        if not clean:
+            continue
+        if clean.lower().endswith(".pptx") and not explicit_pptx:
             pptx_rel = clean
-        elif clean.endswith(".pdf") and pdf_rel == "presentation.pdf":
+            explicit_pptx = True
+        elif clean.lower().endswith(".pdf") and not explicit_pdf:
             pdf_rel = clean
+            explicit_pdf = True
 
-    # Slide count & duration constraints from case_data + task_text
+    # Slide count & duration constraints from case_data + task_text (comprehensive EN & ZH patterns)
     constraints = case_data.get("constraints") or {}
     min_slides = constraints.get("min_slides")
     max_slides = constraints.get("max_slides")
     exact_slides = constraints.get("slide_count") or constraints.get("exact_slides")
     target_seconds = constraints.get("duration_seconds") or constraints.get("target_seconds")
-    if not target_seconds and constraints.get("duration_minutes"):
-        target_seconds = int(float(constraints["duration_minutes"]) * 60)
+    if target_seconds is None and constraints.get("duration_minutes") is not None:
+        target_seconds = int(round(float(constraints["duration_minutes"]) * 60))
 
     combined = task_text or ""
     if exact_slides is None and max_slides is None:
-        m_max = re.search(r"(?:no more than|at most|不超过|最多)\s*(\d{1,2})\s*(?:slides?|pages?|页)", combined, re.IGNORECASE)
-        if m_max:
-            max_slides = int(m_max.group(1))
-        m_min = re.search(r"(?:at least|不少于|至少)\s*(\d{1,2})\s*(?:slides?|pages?|页)", combined, re.IGNORECASE)
-        if m_min:
-            min_slides = int(m_min.group(1))
         m_rng = re.search(r"(\d{1,2})\s*[-–~到至]\s*(\d{1,2})\s*(?:slides?|pages?|页)", combined, re.IGNORECASE)
+        m_max = re.search(r"(?:no more than|at most|up to|不要超过|不超过|最多)\s*(\d{1,2})\s*(?:slides?|pages?|页)", combined, re.IGNORECASE)
+        m_min = re.search(r"(?:at least|不少于|至少)\s*(\d{1,2})\s*(?:slides?|pages?|页)", combined, re.IGNORECASE)
+        m_exact = re.search(
+            r"(?:(?:exactly|恰好|正好)\s*(\d{1,2})\s*(?:slides?|pages?|页)|"
+            r"\b(?:a|an)\s+(\d{1,2})[- ]slide\s+(?:presentation|deck|talk)|"
+            r"(?:请用|使用|共|制作|做)\s*(\d{1,2})\s*页)",
+            combined,
+            re.IGNORECASE,
+        )
         if m_rng:
             min_slides = int(m_rng.group(1))
             max_slides = int(m_rng.group(2))
-        m_exact = re.search(r"(?:exactly|恰好|正好)\s*(\d{1,2})\s*(?:slides?|pages?|页)", combined, re.IGNORECASE)
-        if m_exact:
-            exact_slides = int(m_exact.group(1))
+        else:
+            if m_max:
+                max_slides = int(m_max.group(1))
+            if m_min:
+                min_slides = int(m_min.group(1))
+            if m_exact and max_slides is None and min_slides is None:
+                val_ex = next(g for g in m_exact.groups() if g is not None)
+                exact_slides = int(val_ex)
 
     if target_seconds is None:
-        m_sec = re.search(r"(\d{2,4})\s*(?:seconds?|secs?|秒)", combined, re.IGNORECASE)
-        m_min_t = re.search(r"(\d{1,2}(?:\.\d+)?)\s*(?:minutes?|mins?|分钟)", combined, re.IGNORECASE)
+        m_sec = re.search(r"(\d{2,4})\s*[- ]?(?:seconds?|secs?|秒)", combined, re.IGNORECASE)
+        m_min_t = re.search(r"(\d{1,2}(?:\.\d+)?)\s*[- ]?(?:minutes?|mins?|分钟)", combined, re.IGNORECASE)
         if m_sec:
             target_seconds = int(m_sec.group(1))
         elif m_min_t:
             target_seconds = int(round(float(m_min_t.group(1)) * 60))
+
+    # Detect whether task/case explicitly mandates a target template
+    requires_tpl = bool(
+        any(case_data.get(k) for k in ("target_template", "template", "template_path", "style_template", "target_template_path"))
+        or bool(re.search(r"(?:specified|target|provided|required|official|conference)\s+template|using\s+the\s+[A-Za-z0-9_\- ]{0,24}template|必须使用.*模板|指定模板|套用.*模板", combined, re.IGNORECASE))
+    )
 
     declared_required_files: List[str] = []
     if isinstance(oc, dict):
@@ -3964,6 +4306,7 @@ def parse_output_contract(case_data: Dict[str, Any], task_text: str) -> Dict[str
         "pptx_rel": pptx_rel,
         "pdf_rel": pdf_rel,
         "previews_rel": previews_rel,
+        "requires_target_template": requires_tpl,
         "constraints": {
             "min_slides": int(min_slides) if min_slides is not None else None,
             "max_slides": int(max_slides) if max_slides is not None else None,
@@ -3973,6 +4316,12 @@ def parse_output_contract(case_data: Dict[str, Any], task_text: str) -> Dict[str
             "language": str(constraints.get("language") or case_data.get("language") or ""),
         },
     }
+
+
+_KNOWN_NON_POSITIVE_STATUSES = {
+    "partial", "incomplete", "blocked", "failed", "error", "warn", "warning",
+    "degraded", "needs_review", "in_progress", "pending", "aborted", "timeout",
+}
 
 
 def map_contract_status(internal_status: str, allowed_values: Sequence[str]) -> str:
@@ -3990,18 +4339,19 @@ def map_contract_status(internal_status: str, allowed_values: Sequence[str]) -> 
     for cand in mapping.get(internal_status, []):
         if cand in allowed_values:
             return cand
-    # Never map a non-completed internal status to a positive status ('ok'/'completed'/'success')!
+    # Never map a non-completed status to a positive OR unknown enum token!
     if internal_status != "completed":
         for v in allowed_values:
-            if str(v).lower() not in ("ok", "completed", "complete", "success", "passed", "done"):
+            if str(v).lower() in _KNOWN_NON_POSITIVE_STATUSES:
                 return str(v)
-        # Success-only enum: keep truthful internal_status so schema validator surfaces the failure honestly
         return internal_status
     return str(allowed_values[0])
 
 
 def _json_strict_equal(a: Any, b: Any) -> bool:
-    return type(a) is type(b) and a == b
+    if isinstance(a, bool) != isinstance(b, bool):
+        return False
+    return a == b
 
 
 def validate_schema_value(field_name: str, val: Any, schema: Dict[str, Any]) -> List[str]:
@@ -4019,7 +4369,7 @@ def validate_schema_value(field_name: str, val: Any, schema: Dict[str, Any]) -> 
         for t in types:
             if t == "string" and isinstance(val, str):
                 ok_t = True
-            elif t == "integer" and isinstance(val, int) and not isinstance(val, bool):
+            elif t == "integer" and not isinstance(val, bool) and (isinstance(val, int) or (isinstance(val, float) and val.is_integer())):
                 ok_t = True
             elif t == "number" and isinstance(val, (int, float)) and not isinstance(val, bool):
                 ok_t = True
@@ -4067,35 +4417,73 @@ def validate_schema_value(field_name: str, val: Any, schema: Dict[str, Any]) -> 
     return errs
 
 
+def _prune_nested_additional(val: Any, schema: Dict[str, Any]) -> Any:
+    """Recursively prune disallowed additionalProperties on nested objects for schema compliance."""
+    if not isinstance(schema, dict):
+        return val
+    if isinstance(val, dict):
+        props = schema.get("properties") or {}
+        out = {}
+        for k, v in val.items():
+            if schema.get("additionalProperties") is False and k not in props:
+                continue
+            out[k] = _prune_nested_additional(v, props.get(k, {})) if k in props else v
+        return out
+    if isinstance(val, list) and isinstance(schema.get("items"), dict):
+        return [_prune_nested_additional(item, schema["items"]) for item in val]
+    return val
+
+
 def serialize_contract_result(
     full_payload: Dict[str, Any],
     contract_info: Dict[str, Any],
     output_dir: Path,
+    work_dir: Optional[Path] = None,
 ) -> Tuple[Dict[str, Any], List[str]]:
-    """Build contract-compliant result.json; spill extra diagnostics to audit.json if additionalProperties=false."""
+    """Build contract-compliant result.json; merge optional work/result_extra.json safely
+    (protecting core keys), handle nested additionalProperties:false, nullable required fields,
+    and spill extra diagnostics to audit.json."""
     schema = contract_info.get("schema") or {}
     props = schema.get("properties") if isinstance(schema, dict) else {}
     addl = contract_info.get("additional_properties", True)
 
     payload = dict(full_payload)
+    # Optional Agent-supplied extra contract fields from /app/work/result_extra.json
+    wdir = work_dir or default_paths()["work_dir"]
+    extra_p = wdir / "result_extra.json"
+    protected_keys = {"case_id", "status", "pptx_path", "pdf_path", "slide_count", "artifacts"}
+    if extra_p.exists():
+        try:
+            extra_obj = read_json(extra_p, {})
+            if isinstance(extra_obj, dict):
+                for ek, ev in extra_obj.items():
+                    if ek not in protected_keys:
+                        payload[ek] = ev
+        except Exception:
+            pass
+
     payload["status"] = map_contract_status(str(payload.get("status") or "incomplete"), contract_info.get("status_enum") or [])
 
     if isinstance(props, dict) and props:
-        # Fill any required schema fields that have const/default or sensible type defaults
         for k, pschema in props.items():
             if k not in payload and k in (schema.get("required") or []):
                 if "const" in pschema:
                     payload[k] = pschema["const"]
-                elif pschema.get("type") == "string":
-                    payload[k] = ""
-                elif pschema.get("type") == "array":
-                    payload[k] = []
-                elif pschema.get("type") == "object":
-                    payload[k] = {}
-                elif pschema.get("type") == "boolean":
-                    payload[k] = False
-                elif pschema.get("type") in ("integer", "number"):
-                    payload[k] = 0
+                else:
+                    t_spec = pschema.get("type")
+                    t_list = t_spec if isinstance(t_spec, list) else ([t_spec] if t_spec else [])
+                    if "null" in t_list:
+                        payload[k] = None
+                    elif "string" in t_list:
+                        payload[k] = ""
+                    elif "array" in t_list:
+                        payload[k] = []
+                    elif "object" in t_list:
+                        payload[k] = {}
+                    elif "boolean" in t_list:
+                        payload[k] = False
+                    elif "integer" in t_list or "number" in t_list:
+                        payload[k] = 0
 
     if addl is False and isinstance(props, dict) and props:
         extras = {k: v for k, v in payload.items() if k not in props}
@@ -4103,6 +4491,9 @@ def serialize_contract_result(
         if extras:
             atomic_write_json(output_dir / "audit.json", {"case_id": payload.get("case_id", ""), "diagnostics": extras})
         payload = filtered
+
+    if schema:
+        payload = _prune_nested_additional(payload, schema)
 
     errs = validate_schema_value("result", payload, schema) if schema else []
     atomic_write_json(output_dir / "result.json", payload)

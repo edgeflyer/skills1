@@ -53,9 +53,28 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".bmp"}
 DECK_EXTS = {".pptx", ".potx"}
 
 
+_PRESERVE_PLAN_FILES = {"adapt_plan.json", "storyline.json", "result_extra.json", "plan.json"}
+
+
 def _clean_work_dir(work_dir: Path) -> None:
+    """Clean stale work artifacts while preserving Agent-authored plan files."""
     work_dir.mkdir(parents=True, exist_ok=True)
     for child in list(work_dir.iterdir()):
+        if child.is_file() and (child.name in _PRESERVE_PLAN_FILES or re.fullmatch(r"part\d+\.json", child.name)):
+            continue
+        try:
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        except Exception:
+            pass
+
+
+def _clean_stale_output_dir(output_dir: Path) -> None:
+    """Clean stale artifacts in /app/output at the start of prepare.py."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for child in list(output_dir.iterdir()):
         try:
             if child.is_dir() and not child.is_symlink():
                 shutil.rmtree(child)
@@ -81,6 +100,8 @@ def _discover_input_files(input_dir: Path) -> List[Tuple[str, Path]]:
 
 
 def _resolve_case_path(input_dir: Path, raw: Any) -> Optional[Tuple[str, Path]]:
+    if isinstance(raw, dict):
+        raw = raw.get("path") or raw.get("file") or raw.get("filepath") or ""
     if not isinstance(raw, str) or not raw.strip():
         return None
     s = raw.strip().replace("\\", "/")
@@ -134,11 +155,15 @@ def _classify_inputs(
     case_data: Dict[str, Any],
     all_files: List[Tuple[str, Path]],
 ) -> Dict[str, Any]:
-    """Classify inputs into target_template, source_deck, paper_files, table_files, loose_images."""
+    """Classify inputs into target_template, source_deck, paper_files, table_files, loose_images.
+    Supports unified case.json manifest (dicts, lists, objects with path+role), rejects identical
+    target_template/source_deck paths, never treats .potx as source_deck, and ignores task.md/README.md."""
     target_tpl: Optional[Tuple[str, Path]] = None
     source_deck: Optional[Tuple[str, Path]] = None
+    input_errors: List[str] = []
+    manifest_files: List[Tuple[str, Path]] = []
 
-    # 1. Explicit case.json declarations
+    # 1. Explicit top-level case.json declarations
     for k in ("target_template", "template", "template_path", "style_template", "target_template_path"):
         hit = _resolve_case_path(input_dir, case_data.get(k))
         if hit and hit[1].suffix.lower() in DECK_EXTS:
@@ -147,29 +172,66 @@ def _classify_inputs(
     for k in ("source_deck", "starting_deck", "input_deck", "draft_pptx", "draft_deck", "source_pptx", "deck_path"):
         hit = _resolve_case_path(input_dir, case_data.get(k))
         if hit and hit[1].suffix.lower() in DECK_EXTS:
-            if target_tpl is None or hit[1].resolve() != target_tpl[1].resolve():
+            if target_tpl is not None and hit[1].resolve() == target_tpl[1].resolve():
+                input_errors.append(f"target_template and source_deck point to the same file: {hit[0]}")
+            elif hit[1].suffix.lower() == ".potx":
+                input_errors.append(f"source_deck cannot be a .potx template: {hit[0]}")
+            else:
                 source_deck = hit
-                break
+            break
 
-    # Also check nested inputs / files dicts in case.json
-    inputs_obj = case_data.get("inputs") or case_data.get("files") or {}
-    if isinstance(inputs_obj, dict):
-        if target_tpl is None:
-            for k in ("target_template", "template", "template_path"):
-                hit = _resolve_case_path(input_dir, inputs_obj.get(k))
-                if hit and hit[1].suffix.lower() in DECK_EXTS:
-                    target_tpl = hit
-                    break
-        if source_deck is None:
-            for k in ("source_deck", "starting_deck", "draft_pptx", "deck"):
-                hit = _resolve_case_path(input_dir, inputs_obj.get(k))
-                if hit and hit[1].suffix.lower() in DECK_EXTS:
-                    if target_tpl is None or hit[1].resolve() != target_tpl[1].resolve():
-                        source_deck = hit
+    # 1b. Unified inputs / files manifest (dict OR list of strings/objects)
+    for manifest_key in ("inputs", "files", "materials", "artifacts"):
+        m_obj = case_data.get(manifest_key)
+        if isinstance(m_obj, dict):
+            if target_tpl is None:
+                for k in ("target_template", "template", "template_path", "style_template"):
+                    hit = _resolve_case_path(input_dir, m_obj.get(k))
+                    if hit and hit[1].suffix.lower() in DECK_EXTS:
+                        target_tpl = hit
                         break
+            if source_deck is None:
+                for k in ("source_deck", "starting_deck", "draft_pptx", "draft_deck", "deck"):
+                    hit = _resolve_case_path(input_dir, m_obj.get(k))
+                    if hit and hit[1].suffix.lower() in DECK_EXTS:
+                        if target_tpl is not None and hit[1].resolve() == target_tpl[1].resolve():
+                            input_errors.append(f"target_template and source_deck point to the same file: {hit[0]}")
+                        elif hit[1].suffix.lower() != ".potx":
+                            source_deck = hit
+                        break
+            for mk, mv in m_obj.items():
+                items = mv if isinstance(mv, list) else [mv]
+                for it in items:
+                    hit = _resolve_case_path(input_dir, it)
+                    if hit:
+                        manifest_files.append(hit)
+        elif isinstance(m_obj, list):
+            for it in m_obj:
+                hit = _resolve_case_path(input_dir, it)
+                if not hit:
+                    continue
+                manifest_files.append(hit)
+                role_s = str(it.get("role") or it.get("kind") or it.get("type") or "").lower() if isinstance(it, dict) else ""
+                if hit[1].suffix.lower() in DECK_EXTS:
+                    if any(rk in role_s for rk in ("template", "tpl", "master", "target")) and target_tpl is None:
+                        target_tpl = hit
+                    elif any(rk in role_s for rk in ("source", "draft", "starting", "deck")) and source_deck is None:
+                        if target_tpl is not None and hit[1].resolve() == target_tpl[1].resolve():
+                            input_errors.append(f"target_template and source_deck point to the same file: {hit[0]}")
+                        elif hit[1].suffix.lower() != ".potx":
+                            source_deck = hit
 
-    # 2. Classify remaining deck files
-    deck_files = [(rel, p) for rel, p in all_files if p.suffix.lower() in DECK_EXTS]
+    # Merge discovered + manifest files deduplicated by resolved path
+    seen_res: set = set()
+    merged_files: List[Tuple[str, Path]] = []
+    for rel, p in all_files + manifest_files:
+        rp = p.resolve()
+        if rp not in seen_res:
+            seen_res.add(rp)
+            merged_files.append((rel, p))
+
+    # 2. Classify remaining deck files (NEVER turn a .potx into source_deck!)
+    deck_files = [(rel, p) for rel, p in merged_files if p.suffix.lower() in DECK_EXTS]
     assigned = {x[1].resolve() for x in (target_tpl, source_deck) if x is not None}
     remaining_decks = [(rel, p) for rel, p in deck_files if p.resolve() not in assigned]
 
@@ -182,32 +244,36 @@ def _classify_inputs(
         if target_tpl is None and source_deck is None:
             if len(scored) == 1:
                 sc, st, rel, p = scored[0]
-                if sc >= 0 or st["substantive_slides"] == 0:
+                if p.suffix.lower() == ".potx" or sc >= 0 or st["substantive_slides"] == 0:
                     target_tpl = (rel, p)
                 else:
                     source_deck = (rel, p)
             else:
-                # Highest template score wins target_template; highest substantive content wins source_deck
                 scored.sort(key=lambda x: (x[0], -x[1]["substantive_slides"], -x[1]["tables"], -x[1]["notes_slides"]), reverse=True)
                 target_tpl = (scored[0][2], scored[0][3])
-                others = scored[1:]
-                others.sort(key=lambda x: (x[1]["substantive_slides"], x[1]["tables"] + x[1]["images"], x[1]["slide_count"], -x[0]), reverse=True)
-                source_deck = (others[0][2], others[0][3])
+                # Only non-.potx decks with substantive content or source-like names can be source_deck!
+                others = [x for x in scored[1:] if x[3].suffix.lower() != ".potx"]
+                if others:
+                    others.sort(key=lambda x: (x[1]["substantive_slides"], x[1]["tables"] + x[1]["images"], x[1]["slide_count"], -x[0]), reverse=True)
+                    if others[0][1]["substantive_slides"] > 0 or others[0][0] < 0:
+                        source_deck = (others[0][2], others[0][3])
         elif target_tpl is None:
             scored.sort(key=lambda x: (x[0], -x[1]["substantive_slides"]), reverse=True)
             target_tpl = (scored[0][2], scored[0][3])
         elif source_deck is None:
-            scored.sort(key=lambda x: (x[1]["substantive_slides"], x[1]["slide_count"], -x[0]), reverse=True)
-            if scored[0][1]["substantive_slides"] > 0 or scored[0][0] < 0:
-                source_deck = (scored[0][2], scored[0][3])
+            non_potx = [x for x in scored if x[3].suffix.lower() != ".potx"]
+            if non_potx:
+                non_potx.sort(key=lambda x: (x[1]["substantive_slides"], x[1]["slide_count"], -x[0]), reverse=True)
+                if non_potx[0][1]["substantive_slides"] > 0 or non_potx[0][0] < 0:
+                    source_deck = (non_potx[0][2], non_potx[0][3])
 
-    # 3. Paper, table, and loose image files (excluding case.json and top-level task.md)
+    # 3. Paper, table, and loose image files (NEVER treat any task.md / README.md / case.json as a paper!)
     paper_files: List[Tuple[str, Path]] = []
     table_files: List[Tuple[str, Path]] = []
     loose_images: List[Tuple[str, Path]] = []
-    for rel, p in all_files:
-        low_rel = rel.lower()
-        if low_rel in ("case.json", "task.md"):
+    for rel, p in merged_files:
+        bname = p.name.lower()
+        if bname in ("case.json", "task.md", "readme.md"):
             continue
         ext = p.suffix.lower()
         if ext in PAPER_EXTS:
@@ -217,7 +283,6 @@ def _classify_inputs(
         elif ext in IMAGE_EXTS:
             loose_images.append((rel, p))
 
-    # Determine operating mode
     if source_deck is not None and paper_files:
         mode = "hybrid"
     elif source_deck is not None:
@@ -232,6 +297,7 @@ def _classify_inputs(
         "paper_files": paper_files,
         "table_files": table_files,
         "loose_images": loose_images,
+        "input_errors": input_errors,
     }
 
 
@@ -268,7 +334,8 @@ def _extract_authors_and_meta(page1_text: str) -> Dict[str, Any]:
     lines = [ln.strip() for ln in (page1_text or "").splitlines() if ln.strip()]
     top_lines: List[str] = []
     for ln in lines[:22]:
-        if re.match(r"^(?:Abstract|摘要|1\.?\s+Introduction|引言)\b", ln, re.IGNORECASE):
+        # Recognize English section headings AND unspaced Chinese "摘要..." / "引言..."
+        if re.match(r"^(?:Abstract\b|1\.?\s+Introduction\b|摘要|引言)", ln, re.IGNORECASE):
             break
         top_lines.append(ln)
 
@@ -281,11 +348,18 @@ def _extract_authors_and_meta(page1_text: str) -> Dict[str, Any]:
     if m_yr:
         year = m_yr.group(1)
 
+    # Strict word boundaries \b on acronyms (MIT, CMU, Lab, ETH, NYU) so 'Alice Smith' never hits 'MIT'!
+    affil_re = re.compile(
+        r"(?:\b(?:University|Institute|Laboratory|Lab|College|School|Department|Academy|Research|"
+        r"Google|Microsoft|Meta|MIT|Stanford|CMU|ETH|NYU|UCLA|Tsinghua|Peking)\b|大学|学院|研究院|实验室|@)",
+        re.IGNORECASE,
+    )
+
     for idx, ln in enumerate(top_lines):
         if idx == 0:
             title = ln.lstrip("#").strip()
             continue
-        if re.search(r"(?:University|Institute|Laboratory|Lab\b|College|School|Department|Academy|Research|Google|Microsoft|Meta|MIT|Stanford|CMU|Tsinghua|Peking|大学|学院|研究院|实验室|@)", ln, re.IGNORECASE):
+        if affil_re.search(ln):
             affiliation_lines.append(ln)
         elif (
             len(ln) <= 140
@@ -344,7 +418,7 @@ def _extract_pdf_with_fitz(
     figures_out: List[Dict[str, Any]] = []
     tables_out: List[Dict[str, Any]] = []
     fig_dir.mkdir(parents=True, exist_ok=True)
-    ocr_pages_used = 0
+    ocr_attempts = 0
     seen_fig_ids: Set[str] = set()
 
     for p_idx in range(len(doc)):
@@ -356,22 +430,21 @@ def _extract_pdf_with_fitz(
         page_text = "\n\n".join(b[4].strip() for b in ordered if b[4].strip())
         is_ocr = False
 
-        # Bounded OCR fallback for scanned low-text pages
-        if len(page_text.strip()) < 40 and ocr_pages_used < 5 and shutil.which("tesseract"):
+        # Bounded OCR fallback capped strictly by ATTEMPT count (max 5 attempts)
+        if len(page_text.strip()) < 40 and ocr_attempts < 5 and shutil.which("tesseract"):
+            ocr_attempts += 1
             try:
                 pix = page.get_pixmap(dpi=200)
-                with io.BytesIO(pix.tobytes("png")) as _:
-                    tmp_png = fig_dir / f"_ocr_p{p_num}.png"
-                    pix.save(str(tmp_png))
-                    proc = subprocess.run(
-                        ["tesseract", str(tmp_png), "stdout", "-l", "eng+chi_sim"],
-                        capture_output=True, text=True, timeout=25, check=False,
-                    )
-                    tmp_png.unlink(missing_ok=True)
-                    if proc.returncode == 0 and len(proc.stdout.strip()) > len(page_text.strip()):
-                        page_text = proc.stdout.strip()
-                        is_ocr = True
-                        ocr_pages_used += 1
+                tmp_png = fig_dir / f"_ocr_p{p_num}.png"
+                pix.save(str(tmp_png))
+                proc = subprocess.run(
+                    ["tesseract", str(tmp_png), "stdout", "-l", "eng+chi_sim"],
+                    capture_output=True, text=True, timeout=25, check=False,
+                )
+                tmp_png.unlink(missing_ok=True)
+                if proc.returncode == 0 and len(proc.stdout.strip()) > len(page_text.strip()):
+                    page_text = proc.stdout.strip()
+                    is_ocr = True
             except Exception:
                 pass
 
@@ -718,6 +791,13 @@ def _build_evidence_pack(spans: List[Dict[str, Any]], max_spans: int = 120) -> L
     return [x[2] for x in chosen]
 
 
+def _find_task_md(input_dir: Path) -> Optional[Path]:
+    for cand in (input_dir / "task.md", Path("/app/task.md"), Path("task.md")):
+        if cand.exists() and cand.is_file():
+            return cand
+    return None
+
+
 def main() -> None:
     paths = default_paths()
     input_dir = paths["input_dir"]
@@ -725,22 +805,42 @@ def main() -> None:
     output_dir = paths["output_dir"]
 
     _clean_work_dir(work_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    _clean_stale_output_dir(output_dir)
     build_id = uuid.uuid4().hex[:12]
     atomic_write_json(work_dir / "clock.json", {"start_epoch": time.time(), "build_id": build_id})
 
     case_data = read_json(input_dir / "case.json", {}) or {}
-    task_md_path = input_dir / "task.md"
-    task_text = task_md_path.read_text(encoding="utf-8", errors="replace") if task_md_path.exists() else ""
+    task_md_path = _find_task_md(input_dir)
+    task_text = task_md_path.read_text(encoding="utf-8", errors="replace") if task_md_path else ""
     case_id = str(case_data.get("case_id") or case_data.get("id") or "case")
 
     contract_info = parse_output_contract(case_data, task_text)
+
+    # Write minimal honest incomplete skeleton IMMEDIATELY before parsing potentially corrupt binary inputs!
+    serialize_contract_result(
+        {
+            "case_id": case_id,
+            "status": "incomplete",
+            "artifacts": {},
+            "sources": [],
+            "uncertainty": ["Input discovery and template extraction in progress."],
+            "change_records": [{"stage": "prepare_init", "build_id": build_id}],
+        },
+        contract_info,
+        output_dir,
+        work_dir=work_dir,
+    )
+
     all_files = _discover_input_files(input_dir)
     classified = _classify_inputs(input_dir, case_data, all_files)
+    if classified.get("input_errors"):
+        emit_error("INPUT_UNREADABLE", "; ".join(classified["input_errors"]), extra={"errors": classified["input_errors"]})
+        return
     mode = classified["mode"]
 
     # Resolve or synthesize target template
     template_fallback_used = False
+    missing_required_template = False
     if classified["target_template"] is not None:
         tpl_rel, tpl_path = classified["target_template"]
     else:
@@ -748,6 +848,8 @@ def main() -> None:
         create_minimal_template_zip_stdlib(tpl_path)
         tpl_rel = "fallback_template.pptx"
         template_fallback_used = True
+        if contract_info.get("requires_target_template"):
+            missing_required_template = True
 
     try:
         tpl_contract = parse_template_contract_stdlib(tpl_path)
@@ -765,43 +867,49 @@ def main() -> None:
     all_tables: List[Dict[str, Any]] = []
     blocked_sources: List[Dict[str, Any]] = []
     prepare_warnings: List[str] = []
+    if missing_required_template:
+        prepare_warnings.append("REQUIRED_TEMPLATE_MISSING: target template was required by task/case but absent; synthetic fallback used.")
     source_files_used: List[str] = [tpl_rel]
     paper_meta: Dict[str, Any] = {}
     source_deck_extract: Optional[Dict[str, Any]] = None
 
-    # Mode A / C: Extract full source deck losslessly
+    # Mode A / C: Extract full source deck losslessly (guard against corrupt deck!)
     if classified["source_deck"] is not None:
         sd_rel, sd_path = classified["source_deck"]
-        source_files_used.append(sd_rel)
-        source_deck_extract = extract_source_deck_full(sd_path, work_dir / "migrated_imgs", source_rel_name=sd_rel)
-        atomic_write_json(work_dir / "source_deck_extract.json", source_deck_extract)
-        all_figures.extend(source_deck_extract["images"])
-        all_tables.extend(source_deck_extract["tables"])
+        try:
+            source_deck_extract = extract_source_deck_full(sd_path, work_dir / "migrated_imgs", source_rel_name=sd_rel)
+            source_files_used.append(sd_rel)
+            atomic_write_json(work_dir / "source_deck_extract.json", source_deck_extract)
+            all_figures.extend(source_deck_extract["images"])
+            all_tables.extend(source_deck_extract["tables"])
+            for deg in source_deck_extract.get("degraded_objects") or []:
+                prepare_warnings.append(f"DEGRADED_SOURCE_OBJECT slide {deg['slide_index']} ({deg['kind']}): {deg['summary']}")
 
-        # Index source deck slides into spans.jsonl (source_page = slide_index >= 1)
-        for sl in source_deck_extract["slides"]:
-            s_num = int(sl["slide_index"])
-            combined_lines = []
-            if sl.get("title"):
-                combined_lines.append(sl["title"])
-            if sl.get("subtitle"):
-                combined_lines.append(sl["subtitle"])
-            combined_lines.extend(sl.get("bullets") or [])
-            if sl.get("speaker_notes"):
-                combined_lines.append(sl["speaker_notes"])
-            sents = segment_sentences("\n\n".join(combined_lines))
-            for s_i, sent in enumerate(sents, start=1):
-                all_spans.append(
-                    {
-                        "span_id": f"D-s{s_num}-s{s_i}",
-                        "source_file": sd_rel,
-                        "source_page": max(1, s_num),
-                        "section": f"slide_{s_num}",
-                        "text": sent,
-                    }
-                )
+            for sl in source_deck_extract["slides"]:
+                s_num = int(sl["slide_index"])
+                combined_lines = []
+                if sl.get("title"):
+                    combined_lines.append(sl["title"])
+                if sl.get("subtitle"):
+                    combined_lines.append(sl["subtitle"])
+                combined_lines.extend(sl.get("bullets") or [])
+                if sl.get("speaker_notes"):
+                    combined_lines.append(sl["speaker_notes"])
+                sents = segment_sentences("\n\n".join(combined_lines))
+                for s_i, sent in enumerate(sents, start=1):
+                    all_spans.append(
+                        {
+                            "span_id": f"D-s{s_num}-s{s_i}",
+                            "source_file": sd_rel,
+                            "source_page": max(1, s_num),
+                            "section": f"slide_{s_num}",
+                            "text": sent,
+                        }
+                    )
+        except Exception as exc:
+            blocked_sources.append({"source_file": sd_rel, "reason": f"corrupt_source_deck: {exc}"})
 
-    # Mode B / C: Extract paper / research documents
+    # Mode B / C: Extract paper / research documents (guard every parser against corrupt files!)
     has_fitz = False
     try:
         __import__("fitz")
@@ -813,16 +921,19 @@ def main() -> None:
     for p_idx, (rel, path) in enumerate(classified["paper_files"], start=1):
         prefix = f"S{p_idx}-" if multi_paper else ""
         ext = path.suffix.lower()
-        if ext == ".pdf":
-            extracted = (
-                _extract_pdf_with_fitz(path, rel, work_dir / "figures", prefix)
-                if has_fitz
-                else _extract_pdf_with_pdftotext(path, rel)
-            )
-        elif ext == ".docx":
-            extracted = _extract_docx_stdlib(path, rel, prefix)
-        else:
-            extracted = _extract_text_doc(path, rel, prefix)
+        try:
+            if ext == ".pdf":
+                extracted = (
+                    _extract_pdf_with_fitz(path, rel, work_dir / "figures", prefix)
+                    if has_fitz
+                    else _extract_pdf_with_pdftotext(path, rel)
+                )
+            elif ext == ".docx":
+                extracted = _extract_docx_stdlib(path, rel, prefix)
+            else:
+                extracted = _extract_text_doc(path, rel, prefix)
+        except Exception as exc:
+            extracted = {"status": f"corrupt_{ext.lstrip('.')}: {exc}", "source_file": rel, "pages": [], "figures": [], "tables": [], "meta": {}}
 
         if extracted["status"] != "ok":
             blocked_sources.append({"source_file": rel, "reason": extracted["status"]})
@@ -984,6 +1095,7 @@ def main() -> None:
         "mode": mode,
         "template_path": str(tpl_path),
         "template_rel": tpl_rel,
+        "missing_required_template": missing_required_template,
         "source_deck_path": str(classified["source_deck"][1]) if classified["source_deck"] else None,
         "source_deck_rel": classified["source_deck"][0] if classified["source_deck"] else None,
         "contract_info": contract_info,

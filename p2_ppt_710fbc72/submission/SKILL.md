@@ -5,14 +5,14 @@ description: Adapt academic presentations to a target PPTX/POTX template with tr
 
 # Academic PPT Template & Layout Adaptation Skill
 
-Use this skill whenever an academic presentation task requires adapting an existing slide deck (`source_deck`) and/or research paper/materials (`PDF/MD/TXT/TEX/DOCX/CSV`) into a specified target template (`.pptx` or `.potx`) with verifiable master/layout inheritance, whole-deck batch consistency, traceable evidence mapping, and rendered PDF/PNG verification.
+Use this skill to adapt an existing deck (`source_deck`) and/or research paper (`PDF/MD/TXT/TEX/DOCX/CSV`) into a target `.pptx/.potx` template with true master/layout inheritance, batch consistency, traceable evidence, and PDF/PNG verification.
 
 ## Fixed Runtime Paths
 
 - Inputs: `/input/case.json`, `/input/task.md`, target template `.pptx/.potx`, source deck `.pptx`, and/or paper files.
-- Work dir: `/app/work` | Output dir: `/app/output` (`result.json`, contract `.pptx`, `.pdf`, `previews/slide_XX.png`, `template_contract.json`, `adaptation_report.json`, `template_fidelity_audit.json`, `evidence_map.json`, and `migration_diff.json`).
+- Work: `/app/work` | Output: `/app/output` (`result.json`, contract `.pptx`/`.pdf`, `previews/slide_XX.png`, `template_contract.json`, `adaptation_report.json`, `template_fidelity_audit.json`, `evidence_map.json`, `migration_diff.json`).
 
-> **Text-only verification**: Do NOT visually inspect PNG files. Read structured JSON diagnostics in `/app/output/template_fidelity_audit.json`.
+> **Text-only verification**: Do NOT visually inspect PNGs. Read JSON diagnostics in `/app/output/template_fidelity_audit.json`.
 
 ## 3-Step Execution Workflow
 
@@ -95,11 +95,11 @@ python3 /skills/weekly-skill/scripts/finish.py
 - Fast dry check without LibreOffice during iterative plan edits: `python3 /skills/weekly-skill/scripts/finish.py --no-render`
 - Instant finalization without re-rendering when on-disk PDF/PNG are already current: `python3 /skills/weekly-skill/scripts/finish.py --final`
 
-Inspect `/app/output/template_fidelity_audit.json`. If `hard_fails` is non-empty (e.g., `TITLE_JITTER_EXCEEDED`, `SOURCE_CONTENT_LOSS`, `WCAG_CONTRAST_FAIL`, `MASTER_DECORATION_COLLISION`, `IMAGE_ASPECT_DISTORTION`, `DERIVATION_INVALID`, `ATTRIBUTION_SWAP`, `SPAN_NOT_FOUND`), revise `/app/work/adapt_plan.json`, re-run `build.py` and `finish.py` until `hard_fails` is empty and `status` is `"completed"`.
+Inspect `/app/output/template_fidelity_audit.json` (and stdout `ok` / `audit_passed` / `next`). If `hard_fails` is non-empty, fix `/app/work/adapt_plan.json` and re-run `build.py` + `finish.py` until `audit_passed` is `true` and `status` is `"completed"`. Put extra custom `output_contract` fields in `/app/work/result_extra.json` before `finish.py`.
 
 ## Error Codes & Recovery
 
-- `TEMPLATE_INVALID`: Inspect template file path; if missing, `prepare.py` auto-generates a clean fallback master template.
-- `PLAN_SCHEMA` / `PLAN_SLIDE_COUNT`: Fix all listed batch errors in `adapt_plan.json` and re-run `build.py`.
-- `RENDER_TIMEOUT`: LibreOffice exceeded 120s; simplify oversized media or finalize honestly with `finish.py --final` (records `partial` status without fabricating render outputs).
-- `PDF_ENCRYPTED` / unreadable source: `prepare.py` records `blocked_sources` and continues with all remaining readable sources; if all sources are blocked, `result.json` reports honest `blocked` status.
+- `TEMPLATE_INVALID` / `REQUIRED_TEMPLATE_MISSING`: Verify template path; when the task mandates a target template and it is missing, `finish.py` blocks `completed` status.
+- `PLAN_SCHEMA` / `PLAN_SLIDE_COUNT`: Fix all listed errors in `adapt_plan.json` (or split `storyline.json` + `part*.json`) and re-run `build.py`.
+- `RENDER_TIMEOUT`: Simplify oversized media or run `finish.py --final` (honest `partial` status). Missing `pdftoppm` auto-falls back to `fitz` at 150 dpi.
+- `PDF_ENCRYPTED`: Logged in `blocked_sources` while continuing readable sources; if all sources are blocked, `result.json` reports `blocked`.

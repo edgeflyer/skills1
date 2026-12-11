@@ -29,8 +29,8 @@ submission/
 - **Required**: Python 3.9+ standard library (`zipfile`, `xml.etree.ElementTree`, `struct`, `json`, `hashlib`, `subprocess`).
 - **Optional (gracefully degraded when absent)**:
   - `python-pptx` + `lxml`: primary PPTX builder; when absent (or `PPT_FORCE_STDLIB=1`), automatically falls back to the built-in pure-stdlib OOXML engine (`template_ooxml.build_pptx_stdlib`) with full native tables, images, speaker notes, and byte-identical `slideMaster`/`theme` preservation.
-  - `PyMuPDF` (`fitz`): two-column PDF text reading, figure cropping, and PDF text verification; falls back to `pdftotext` when absent.
-  - `LibreOffice` (`soffice`) + `poppler-utils` (`pdftoppm`, `pdffonts`) + `fontconfig` (`fc-list`): 150 dpi PDF/PNG rendering, font discovery, and font audit.
+  - `PyMuPDF` (`fitz`): two-column PDF text reading, figure cropping, PDF text verification, and automatic 150 dpi PNG preview fallback when `pdftoppm` is unavailable; falls back to `pdftotext` for text when absent.
+  - `LibreOffice` (`soffice`) + `poppler-utils` (`pdftoppm`, `pdffonts`) + `fontconfig` (`fc-list`): 150 dpi PDF/PNG rendering, font discovery, and embedded/Type 3 font audit.
   - **Zero `Pillow` dependency**: PNG, JPEG, GIF, and BMP pixel dimensions are parsed directly from binary headers in pure Python.
 
 ## Three Operating Modes (Auto-Detected)
@@ -68,10 +68,10 @@ python3 scripts/finish.py
 - `template_fidelity_audit.json` (mirrored to `verification.json`): 7-dimension audit report (`master_inheritance`, `batch_consistency`, `contrast_and_decorations`, `figure_and_table_adaptation`, `content_fidelity_and_evidence`, `export_rendering`, `notes_storyline_and_contract`).
 - `evidence_map.json`: expanded `{span_id, source_file, source_page, quote}` for every slide and `backup_qa`.
 - `migration_diff.json` (Mode A/C): slide-by-slide preservation report across 1..N source slides.
-- `result.json`: schema-validated final status (`completed`, `partial`, `incomplete`, `blocked`, or `failed`), honestly reflecting on-disk artifacts (extra diagnostics spill to `audit.json` when `additionalProperties: false`).
+- `result.json`: schema-validated final status (`completed`, `partial`, `incomplete`, `blocked`, or `failed`), honestly reflecting on-disk artifacts. Optional custom contract fields in `/app/work/result_extra.json` are merged safely without overwriting protected status/artifact keys; extra diagnostics spill to `audit.json` when `additionalProperties: false`.
 
 ## Known Limitations & Failure Handling
 
-- Complex embedded SmartArt or proprietary OLE objects in source decks are summarized via extracted text rather than vector-reconstructed.
+- Complex non-standard objects in source decks (SmartArt diagrams, OMML equations, scatter/bubble/surface/combo charts, or proprietary OLE objects) are NOT vector-reconstructed; `prepare.py` explicitly records them in `degraded_objects` and `finish.py` surfaces them in audit warnings and `result.json["uncertainty"]`.
 - Password-protected PDFs that reject an empty password are recorded in `blocked_sources` without halting processing of other readable sources.
-- When `soffice` or `pdftoppm` is absent or times out, `finish.py` never fabricates render flags or missing files; it marks `pdf_rendered`/`png_rendered` honestly and records `partial` status.
+- When `pdftoppm` is absent, `finish.py` automatically falls back to PyMuPDF (`fitz`) at 150 dpi for PNG previews. When `soffice` or both PNG renderers are unavailable or time out, `finish.py` never fabricates render flags or stale previews; it validates exact `render_stamp.json` hashes (`build_id` + contiguous `slide_01..slide_NN.png`) and reports honest `partial` status.

@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -43,15 +44,51 @@ from template_ooxml import (
     get_python_pptx_layout,
     has_python_pptx,
     instantiate_footer_or_sldnum_placeholder,
+    is_raw_filename_caption,
     load_policy,
     load_spans,
     materialize_placeholder_geom,
     open_pptx_or_potx,
     read_image_size,
     read_json,
+    serialize_contract_result,
     set_run_fonts,
     split_bold_leadin,
 )
+
+
+def _part_sort_key(p: Path) -> Tuple[int, str]:
+    m = re.search(r"(\d+)", p.stem)
+    return (int(m.group(1)) if m else 999999, p.name)
+
+
+def _format_notes_value(raw_notes: Any) -> str:
+    """Format DeepSeek dict-structured speaker notes cleanly without ever emitting raw str(dict)."""
+    if raw_notes is None:
+        return ""
+    if isinstance(raw_notes, str):
+        return raw_notes.strip()
+    if isinstance(raw_notes, list):
+        return "\n".join(_format_notes_value(x) for x in raw_notes if _format_notes_value(x)).strip()
+    if isinstance(raw_notes, dict):
+        # Preferred readable speaking order
+        order = ("opening", "transition", "emphasis", "key_points", "explanation", "conditions_and_limits", "takeaway", "backup_qa", "qa")
+        parts: List[str] = []
+        seen: set = set()
+        for k in order:
+            if k in raw_notes and raw_notes[k]:
+                seen.add(k)
+                val_s = _format_notes_value(raw_notes[k])
+                if val_s:
+                    parts.append(val_s)
+        for k, v in raw_notes.items():
+            if k in seen or not v:
+                continue
+            val_s = _format_notes_value(v)
+            if val_s:
+                parts.append(val_s)
+        return "\n".join(parts).strip()
+    return str(raw_notes).strip()
 
 
 def _load_plan(work_dir: Path, explicit_path: Optional[str]) -> Tuple[Dict[str, Any], Path]:
@@ -62,13 +99,20 @@ def _load_plan(work_dir: Path, explicit_path: Optional[str]) -> Tuple[Dict[str, 
         return read_json(p, {}), p
 
     main_p = work_dir / "adapt_plan.json"
-    if main_p.exists():
-        return read_json(main_p, {}), main_p
-
-    # Support split plans: storyline.json + part1.json / part2.json ...
     story_p = work_dir / "storyline.json"
-    part_files = sorted(work_dir.glob("part*.json"))
-    if story_p.exists() or part_files:
+    part_files = sorted(work_dir.glob("part*.json"), key=_part_sort_key)
+
+    split_exists = story_p.exists() or bool(part_files)
+    use_split = False
+    if split_exists:
+        if not main_p.exists():
+            use_split = True
+        else:
+            split_mtime = max([story_p.stat().st_mtime if story_p.exists() else 0.0] + [pf.stat().st_mtime for pf in part_files])
+            if split_mtime > main_p.stat().st_mtime:
+                use_split = True
+
+    if use_split:
         merged: Dict[str, Any] = read_json(story_p, {}) if story_p.exists() else {}
         slides = list(merged.get("slides") or [])
         for pf in part_files:
@@ -83,7 +127,9 @@ def _load_plan(work_dir: Path, explicit_path: Optional[str]) -> Tuple[Dict[str, 
         merged["slides"] = slides
         return merged, (story_p if story_p.exists() else part_files[0])
 
-    # Legacy alias fallback
+    if main_p.exists():
+        return read_json(main_p, {}), main_p
+
     alt_p = work_dir / "plan.json"
     if alt_p.exists():
         return read_json(alt_p, {}), alt_p
@@ -218,10 +264,12 @@ def _normalize_plan(
                     collected_spans.append(str(sp["span_id"]).strip())
         sl["span_ids"] = list(dict.fromkeys(collected_spans))
 
-        # Figures normalization (accept figure:"F1" or figures:[...])
+        # Figures normalization (accept figure:"F1", figures:{...}, figures:"F1", or figures:[...])
         raw_figs = sl.get("figures")
         if raw_figs is None and sl.get("figure") is not None:
-            raw_figs = [sl["figure"]]
+            raw_figs = sl["figure"]
+        if isinstance(raw_figs, (str, dict)):
+            raw_figs = [raw_figs]
         if raw_figs is None and src_sl and src_sl.get("images") and not sl.get("drop_figures"):
             raw_figs = [{"id": im["id"], "caption": im.get("caption", "")} for im in src_sl["images"]]
         figs_out: List[Dict[str, Any]] = []
@@ -233,7 +281,16 @@ def _normalize_plan(
                     if not meta_f:
                         errors.append(f"slide[{i}]: unknown figure id '{fid}'")
                     else:
-                        figs_out.append({"id": fid, "image_path": meta_f["image_path"], "caption": meta_f.get("caption", ""), "width_px": meta_f["width_px"], "height_px": meta_f["height_px"], "aspect_ratio": meta_f["aspect_ratio"]})
+                        cap_s = str(meta_f.get("caption", "")).strip()
+                        figs_out.append({
+                            "id": fid,
+                            "image_path": meta_f["image_path"],
+                            "sha256": meta_f.get("sha256", ""),
+                            "caption": "" if is_raw_filename_caption(cap_s) else cap_s,
+                            "width_px": meta_f["width_px"],
+                            "height_px": meta_f["height_px"],
+                            "aspect_ratio": meta_f["aspect_ratio"],
+                        })
                 elif isinstance(f, dict):
                     fid = str(f.get("id") or f.get("figure_id") or "").strip()
                     meta_f = figures_by_id.get(fid) if fid else None
@@ -249,11 +306,13 @@ def _normalize_plan(
                         if w_px <= 0 or h_px <= 0:
                             errors.append(f"slide[{i}]: figure '{fid or img_p}' has unreadable/corrupt image header")
                         else:
+                            cap_s = str(f.get("caption") or (meta_f.get("caption", "") if meta_f else "")).strip()
                             figs_out.append(
                                 {
                                     "id": fid or Path(img_p).stem,
                                     "image_path": img_p,
-                                    "caption": str(f.get("caption") or (meta_f.get("caption", "") if meta_f else "")).strip(),
+                                    "sha256": meta_f.get("sha256", "") if meta_f else "",
+                                    "caption": "" if is_raw_filename_caption(cap_s) else cap_s,
                                     "width_px": w_px,
                                     "height_px": h_px,
                                     "aspect_ratio": round(w_px / max(1, h_px), 3),
@@ -261,10 +320,12 @@ def _normalize_plan(
                             )
         sl["figures"] = figs_out
 
-        # Tables normalization (accept table:"T1" or table:{headers,rows} or tables:[...])
+        # Tables normalization (accept table:"T1", tables:{...}, tables:"T1", or tables:[...])
         raw_tbls = sl.get("tables")
         if raw_tbls is None and sl.get("table") is not None:
-            raw_tbls = [sl["table"]]
+            raw_tbls = sl["table"]
+        if isinstance(raw_tbls, (str, dict)):
+            raw_tbls = [raw_tbls]
         if raw_tbls is None and src_sl and src_sl.get("tables") and not sl.get("drop_tables"):
             raw_tbls = [{"table_id": t["table_id"]} for t in src_sl["tables"]]
         tbls_out: List[Dict[str, Any]] = []
@@ -340,15 +401,22 @@ def _normalize_plan(
         sl["takeaway"] = str(sl.get("takeaway") or "").strip()
         sl["eyebrow"] = str(sl.get("eyebrow") or "").strip()
 
-        # Speaker notes (auto-preserve in Mode A/C if omitted)
-        notes = str(sl.get("notes") or sl.get("speaker_notes") or "").strip()
+        # Speaker notes (format dict/list cleanly — NEVER str(dict)! Auto-preserve in Mode A/C if omitted)
+        raw_notes_val = sl.get("notes") if sl.get("notes") is not None else sl.get("speaker_notes")
+        notes = _format_notes_value(raw_notes_val)
         if not notes and src_sl and src_sl.get("speaker_notes"):
             notes = str(src_sl["speaker_notes"]).strip()
         sl["notes"] = notes
 
-        # Derivations & table_refs
-        sl["derivations"] = sl.get("derivations") if isinstance(sl.get("derivations"), list) else []
-        sl["table_refs"] = [str(x).strip() for x in (sl.get("table_refs") or []) if str(x).strip()]
+        # Derivations & table_refs (tolerate single string table_refs or single dict derivation)
+        raw_derivs = sl.get("derivations")
+        if isinstance(raw_derivs, dict):
+            raw_derivs = [raw_derivs]
+        sl["derivations"] = raw_derivs if isinstance(raw_derivs, list) else []
+        raw_trefs = sl.get("table_refs")
+        if isinstance(raw_trefs, str):
+            raw_trefs = [raw_trefs]
+        sl["table_refs"] = [str(x).strip() for x in (raw_trefs or []) if str(x).strip()] if isinstance(raw_trefs, list) else []
 
         norm_slides.append(sl)
 
@@ -446,7 +514,8 @@ def _compute_slide_render_spec(
     tb_pol = c_pol.get("table_pt") or {"min": 11.5, "floor_hard": 11.0, "target": 13.0}
 
     palette = layout_info["palette_roles"]
-    font_res = tpl_contract["font_resolution"]
+    # Use this layout's OWN master font_resolution so heterogeneous multi-master templates keep their own fonts!
+    font_res = layout_info.get("font_resolution") or tpl_contract["font_resolution"]
     latin_font = font_res["resolved_minor_latin"] if sl["role"] != "title" else font_res["resolved_major_latin"]
     cjk_font = font_res["cjk_font"]
 
@@ -541,8 +610,13 @@ def _compute_slide_render_spec(
                 }
 
         sub_lines = [ln.strip() for ln in (sl.get("subtitle") or "").splitlines() if ln.strip()]
+        cover_extra_bullets: List[str] = []
         if not sub_lines and sl.get("bullets"):
             sub_lines = sl["bullets"][:2]
+            cover_extra_bullets = sl["bullets"][2:]
+        elif sub_lines and sl.get("bullets"):
+            # NEVER silently drop cover bullets when subtitle is also present!
+            cover_extra_bullets = list(sl["bullets"])
         if sub_lines:
             if sub_ph and sub_ph.get("box_in"):
                 sbox = dict(sub_ph["box_in"])
@@ -572,6 +646,18 @@ def _compute_slide_render_spec(
                     "box_override": sbox,
                 }
             chosen_body_pt = subtitle_spec["font_pt"]
+
+        # Preserve ALL cover-slide figures, tables, and extra bullets!
+        if cover_extra_bullets and not sl.get("highlights"):
+            # Place extra cover bullets cleanly below subtitle (clamping subtitle height if tall)
+            if subtitle_spec and (subtitle_spec["box"]["top"] + subtitle_spec["box"]["height"]) > (safe_content["top"] + safe_content["height"] - 1.35):
+                new_h = max(0.80, round((safe_content["top"] + safe_content["height"] - 1.40) - subtitle_spec["box"]["top"], 3))
+                subtitle_spec["box"] = dict(subtitle_spec["box"], height=new_h)
+                subtitle_spec["box_override"] = subtitle_spec["box"]
+            cb_top = round((subtitle_spec["box"]["top"] + subtitle_spec["box"]["height"] + 0.16) if subtitle_spec else (title_spec["box"]["top"] + title_spec["box"]["height"] + 0.22), 3)
+            cb_h = round(max(0.85, (safe_content["top"] + safe_content["height"]) - cb_top - (1.2 if (sl.get("figures") or sl.get("tables")) else 0.08)), 3)
+            cb_pt, _ = fit_font_size(cover_extra_bullets, safe_content["width"], cb_h, 14.0, 12.0, is_bullet=True)
+            body_spec = {"use_placeholder": False, "ph_type": "body", "ph_idx": None, "lines": cover_extra_bullets, "font_pt": cb_pt, "box": {"left": safe_content["left"], "top": cb_top, "width": safe_content["width"], "height": cb_h}}
 
         # Preserve ALL cover-slide figures and tables if present (e.g. Mode A cover with images/tables)
         if sl.get("figures") or sl.get("tables"):
@@ -784,24 +870,24 @@ def _compute_slide_render_spec(
                 if not body_spec:
                     chosen_body_pt = t_pt
 
-        # Case B: Multiple figures side-by-side
+        # Case B: Multiple figures side-by-side (render ALL figures up to 4 cleanly — never silently drop!)
         elif len(figures) >= 2:
-            n_f = min(2, len(figures))
+            n_f = len(figures)
             has_b = bool(bullets)
             fig_area_h = round(work_box["height"] * (0.60 if has_b else 0.96), 3)
-            gap = 0.24
-            col_w = (work_box["width"] - gap * (n_f - 1)) / n_f
-            for idx_f, fig in enumerate(figures[:n_f]):
+            gap = 0.18
+            col_w = (work_box["width"] - gap * (n_f - 1)) / max(1, n_f)
+            for idx_f, fig in enumerate(figures):
                 fx = work_box["left"] + idx_f * (col_w + gap)
                 cap_h = 0.34 if fig.get("caption") else 0.0
-                img_fit = fit_image_in_box(fig["width_px"], fig["height_px"], {"left": fx, "top": work_box["top"], "width": col_w, "height": max(0.8, fig_area_h - cap_h)})
+                img_fit = fit_image_in_box(fig["width_px"], fig["height_px"], {"left": fx, "top": work_box["top"], "width": max(0.8, col_w), "height": max(0.8, fig_area_h - cap_h)})
                 figures_spec.append(
                     {
                         "id": fig["id"],
                         "image_path": fig["image_path"],
                         "box": img_fit,
                         "caption": fig.get("caption", ""),
-                        "caption_box": {"left": round(fx, 3), "top": round(img_fit["top"] + img_fit["height"] + 0.04, 3), "width": round(col_w, 3), "height": cap_h} if cap_h else None,
+                        "caption_box": {"left": round(fx, 3), "top": round(img_fit["top"] + img_fit["height"] + 0.04, 3), "width": round(max(0.8, col_w), 3), "height": cap_h} if cap_h else None,
                         "caption_pt": 10.5,
                     }
                 )
@@ -946,6 +1032,14 @@ def _compute_slide_render_spec(
         "notes": sl.get("notes", ""),
     }
 
+    unplaced_objects: List[str] = []
+    if len(tables_spec) < len(sl.get("tables") or []):
+        unplaced_objects.append(f"tables:{len(sl['tables']) - len(tables_spec)}")
+    if len(figures_spec) < len(sl.get("figures") or []):
+        unplaced_objects.append(f"figures:{len(sl['figures']) - len(figures_spec)}")
+    if unplaced_objects and overflow_action == "none":
+        overflow_action = "split_page" if (max_slides_budget is None or total_slides < max_slides_budget) else "shorten"
+
     report_entry = {
         "slide_index": sl["slide_index"],
         "role": sl["role"],
@@ -957,6 +1051,9 @@ def _compute_slide_render_spec(
         "title_font_pt": title_spec["font_pt"],
         "body_font_pt": chosen_body_pt,
         "overflow_action": overflow_action,
+        "placed_tables": len(tables_spec),
+        "placed_figures": len(figures_spec),
+        "unplaced_objects": unplaced_objects,
         "min_color_contrast": min(
             palette["wcag_metrics"]["body_on_bg"],
             palette["wcag_metrics"]["body_on_card"],
@@ -1406,6 +1503,9 @@ def main() -> None:
         emit_error("PLAN_SLIDE_COUNT", f"Plan has {len(slides)} slides, below min_slides={min_s}.", path=str(plan_path))
         return
 
+    # Generate unique per-build build_id for strict prepare -> build -> render -> final state machine
+    build_id = uuid.uuid4().hex[:12]
+
     # Save normalized plan back for full reproducibility
     atomic_write_json(work_dir / "adapt_plan.normalized.json", plan)
 
@@ -1423,6 +1523,10 @@ def main() -> None:
 
     pptx_rel = contract_info["pptx_rel"]
     pptx_out_path = output_dir / pptx_rel
+    # Verify output path stays strictly inside output_dir
+    if not pptx_out_path.resolve().is_relative_to(output_dir.resolve()):
+        emit_error("PLAN_SCHEMA", f"Unsafe output pptx path escapes output_dir: {pptx_rel}")
+        return
     backend = "python-pptx" if has_python_pptx() else "stdlib_ooxml"
     if backend == "python-pptx":
         build_pptx_python_pptx(template_path, rendered_specs, pptx_out_path)
@@ -1465,7 +1569,7 @@ def main() -> None:
 
     evidence_map = {
         "case_id": prep_state["case_id"],
-        "build_id": prep_state["build_id"],
+        "build_id": build_id,
         "mode": mode,
         "slides": evidence_slides,
         "backup_qa": backup_qa_expanded,
@@ -1476,7 +1580,7 @@ def main() -> None:
     # Adaptation report
     adaptation_report = {
         "case_id": prep_state["case_id"],
-        "build_id": prep_state["build_id"],
+        "build_id": build_id,
         "mode": mode,
         "backend": backend,
         "target_template": tpl_contract["template_rel"],
@@ -1486,7 +1590,7 @@ def main() -> None:
     }
     atomic_write_json(output_dir / "adaptation_report.json", adaptation_report)
 
-    # Mode A / C migration_diff.json
+    # Mode A / C migration_diff.json (report ACTUAL placed tables/images — never lie about unplaced items!)
     migration_diff = None
     if source_deck:
         src_by_idx = {int(s["slide_index"]): s for s in source_deck["slides"]}
@@ -1504,9 +1608,10 @@ def main() -> None:
                         "target_layout": rep["layout_name"],
                         "title_preserved": bool(sl["title"]),
                         "source_tables": len(orig["tables"]),
-                        "target_tables": len(sl["tables"]),
+                        "target_tables": rep["placed_tables"],
                         "source_images": len(orig["images"]),
-                        "target_images": len(sl["figures"]),
+                        "target_images": rep["placed_figures"],
+                        "unplaced_objects": rep["unplaced_objects"],
                         "source_has_notes": bool(orig["speaker_notes"]),
                         "target_has_notes": bool(sl["notes"]),
                     }
@@ -1528,7 +1633,7 @@ def main() -> None:
         work_dir / "deck_state.json",
         {
             "case_id": prep_state["case_id"],
-            "build_id": prep_state["build_id"],
+            "build_id": build_id,
             "mode": mode,
             "backend": backend,
             "pptx_rel": pptx_rel,
@@ -1540,10 +1645,30 @@ def main() -> None:
         },
     )
 
+    # Immediately mark result.json as incomplete/pending_verification so stale verified results never persist across rebuilds!
+    serialize_contract_result(
+        {
+            "case_id": prep_state["case_id"],
+            "status": "incomplete",
+            "mode": mode,
+            "pptx_path": pptx_rel,
+            "pdf_path": None,
+            "slide_count": len(slides),
+            "artifacts": {"pptx": pptx_rel, "template_contract": "template_contract.json", "adaptation_report": "adaptation_report.json", "evidence_map": "evidence_map.json"},
+            "sources": prep_state.get("source_files_used") or [],
+            "uncertainty": [f"PPTX build {build_id} created; pending finish.py rendering and 7-dimension audit."],
+            "change_records": [{"stage": "build", "build_id": build_id, "backend": backend, "slides": len(slides)}],
+        },
+        contract_info,
+        output_dir,
+        work_dir=work_dir,
+    )
+
     overflow_slides = [r["slide_index"] for r in report_slides if r["overflow_action"] != "none"]
     emit_ok(
         {
             "case_id": prep_state["case_id"],
+            "build_id": build_id,
             "mode": mode,
             "backend": backend,
             "pptx": pptx_rel,
