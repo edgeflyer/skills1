@@ -1027,6 +1027,8 @@ def parse_number_value(raw: str) -> Tuple[Optional[float], str, int]:
         val = float(num_s)
     except ValueError:
         return None, unit, 0
+    if not math.isfinite(val):
+        return None, unit, 0
     if "e" in num_s.lower():
         # Scientific notation: encode precision from magnitude so 1e-5 != 2e-5
         decimals = max(6, int(abs(math.floor(math.log10(abs(val))))) + 2) if val != 0 else 6
@@ -4214,8 +4216,9 @@ def parse_output_contract(case_data: Dict[str, Any], task_text: str) -> Dict[str
 
     # Only scan task_text lines with EXPLICIT output context (never misread "Read /input/paper.pdf" as output!)
     out_ctx_re = re.compile(
-        r"(?:/app/output/|output/|save(?:\s+\w+){0,3}\s+to|write(?:\s+\w+){0,3}\s+to|export(?:\s+\w+){0,3}\s+to|"
-        r"deliver(?:able)?|generate(?:\s+\w+){0,3}\s+at|输出|保存|导出|交付|生成)",
+        r"(?:/app/output/|output/|save(?:\s+[\w\-]+){0,4}\s+(?:to|as|at|into)|write(?:\s+[\w\-]+){0,4}\s+(?:to|as|at|into)|"
+        r"export(?:\s+[\w\-]+){0,4}\s+(?:to|as|at|into)|output(?:\s+[\w\-]+){0,4}\s+(?:to|as|at)|"
+        r"deliver(?:able)?|generate(?:\s+[\w\-]+){0,4}\s+(?:at|as|to)|输出|保存|导出|交付|生成)",
         re.IGNORECASE,
     )
     path_tok_re = re.compile(r"(?:/app/output/|output/)?([^\s\"'`<>|*?()\[\],;；。]+\.(?:pptx|pdf))", re.IGNORECASE)
@@ -4282,9 +4285,28 @@ def parse_output_contract(case_data: Dict[str, Any], task_text: str) -> Dict[str
         elif m_min_t:
             target_seconds = int(round(float(m_min_t.group(1)) * 60))
 
-    # Detect whether task/case explicitly mandates a target template
+    # Detect whether task/case explicitly mandates a target template (including nested inputs/files/materials!)
+    tpl_keys = ("target_template", "template", "template_path", "style_template", "target_template_path")
+    has_case_tpl_decl = any(case_data.get(k) for k in tpl_keys)
+    if not has_case_tpl_decl:
+        for container_k in ("inputs", "files", "materials", "artifacts"):
+            cont = case_data.get(container_k)
+            if isinstance(cont, dict):
+                if any(cont.get(k) for k in tpl_keys):
+                    has_case_tpl_decl = True
+                    break
+            elif isinstance(cont, list):
+                for item in cont:
+                    if isinstance(item, dict):
+                        rl = str(item.get("role") or item.get("type") or item.get("kind") or "").lower()
+                        if rl in ("target_template", "template", "style_template") and (item.get("path") or item.get("file") or item.get("name")):
+                            has_case_tpl_decl = True
+                            break
+                if has_case_tpl_decl:
+                    break
+
     requires_tpl = bool(
-        any(case_data.get(k) for k in ("target_template", "template", "template_path", "style_template", "target_template_path"))
+        has_case_tpl_decl
         or bool(re.search(r"(?:specified|target|provided|required|official|conference)\s+template|using\s+the\s+[A-Za-z0-9_\- ]{0,24}template|必须使用.*模板|指定模板|套用.*模板", combined, re.IGNORECASE))
     )
 

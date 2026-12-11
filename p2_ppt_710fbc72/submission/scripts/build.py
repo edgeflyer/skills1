@@ -477,6 +477,8 @@ def _select_layout(
         idx = rec.get("two_content")
     else:
         idx = rec.get("content")
+    if not layouts:
+        raise ValueError("TEMPLATE_INVALID: template contains 0 slideLayouts")
     if idx is not None and 0 <= idx < len(layouts):
         return layouts[idx]
     return layouts[0]
@@ -523,6 +525,7 @@ def _compute_slide_render_spec(
     decorations = layout_info.get("decorations") or []
     safe_title = dict(layout_info["safe_title_box_in"])
     safe_content = dict(layout_info["safe_content_box_in"])
+    safe_bottom = round(safe_content["top"] + safe_content["height"], 3)
 
     is_cover = sl["role"] == "title"
     title_ph = next((p for p in placeholders if p["type"] in ("ctrTitle", "title")), None)
@@ -551,12 +554,11 @@ def _compute_slide_render_spec(
             extra_h = min(1.35 if not is_cover else 2.2, use_box["height"] + 0.30)
             box_override = {"left": use_box["left"], "top": use_box["top"], "width": use_box["width"], "height": round(extra_h, 3)}
             title_pt, _ = fit_font_size([title_text], box_override["width"], box_override["height"], title_pt, t_min, is_bullet=False, line_spacing=1.12)
-            # Push safe_content below expanded title
+            # Push safe_content below expanded title while NEVER piercing safe_bottom (footer/canvas bound)!
             new_c_top = box_override["top"] + box_override["height"] + 0.12
             if new_c_top > safe_content["top"]:
-                diff = new_c_top - safe_content["top"]
-                safe_content["top"] = round(new_c_top, 3)
-                safe_content["height"] = round(max(2.0, safe_content["height"] - diff), 3)
+                safe_content["top"] = round(min(new_c_top, max(safe_content["top"], safe_bottom - 0.6)), 3)
+                safe_content["height"] = round(max(0.5, safe_bottom - safe_content["top"]), 3)
         title_spec = {
             "use_placeholder": True,
             "ph_type": title_ph["type"],
@@ -763,7 +765,12 @@ def _compute_slide_render_spec(
                 }
                 cur_bottom = round(tk_top - 0.14, 3)
 
-        work_box = {"left": round(cur_left, 3), "top": round(cur_top, 3), "width": round(cur_width, 3), "height": round(max(1.5, cur_bottom - cur_top), 3)}
+        # Clamp work_box strictly inside [cur_top, cur_bottom] — NEVER exceed safe_bottom/footer!
+        work_h = round(max(0.45, cur_bottom - cur_top), 3)
+        if cur_top + work_h > cur_bottom:
+            work_h = round(max(0.25, cur_bottom - cur_top), 3)
+        work_box = {"left": round(cur_left, 3), "top": round(cur_top, 3), "width": round(cur_width, 3), "height": work_h}
+        work_bottom = round(work_box["top"] + work_box["height"], 3)
         bullets = sl.get("bullets") or []
         tables = sl.get("tables") or []
         figures = sl.get("figures") or []
@@ -772,23 +779,25 @@ def _compute_slide_render_spec(
         b_target = max(float(b_pol.get("min", 13.0)), b_target)
         b_min = float(b_pol.get("floor_hard", 12.0))
 
-        # Case A: Tables (supports 1 or 2 tables + optional bullets/figures without dropping any table!)
+        # Case A: Tables (supports multi-table + multi-figure grids + bullets, strictly clamped to work_bottom!)
         if tables:
             has_bullets = bool(bullets)
             has_figs = bool(figures)
             n_tbls = len(tables)
             if n_tbls >= 2 and not has_figs:
-                # Place multiple tables cleanly side-by-side (or top+bullets below)
-                row_h = round(work_box["height"] * (0.64 if has_bullets else 1.0), 3)
-                gap_t = 0.22
-                each_w = (work_box["width"] - gap_t * (n_tbls - 1)) / n_tbls
-                for ti_idx, tbl_item in enumerate(tables):
+                row_h = round(work_box["height"] * (0.62 if has_bullets else 1.0), 3)
+                gap_t = 0.20
+                max_fit_t = min(n_tbls, 3)
+                each_w = (work_box["width"] - gap_t * (max_fit_t - 1)) / max(1, max_fit_t)
+                for ti_idx, tbl_item in enumerate(tables[:max_fit_t]):
                     tx_l = work_box["left"] + ti_idx * (each_w + gap_t)
                     t_box_i = {"left": round(tx_l, 3), "top": work_box["top"], "width": round(each_w, 3), "height": row_h}
                     t_pt_i = float(tb_pol.get("min", 11.5)) if (len(tbl_item["rows"]) >= 6 or len(tbl_item["headers"]) >= 5) else float(tb_pol.get("target", 12.5))
                     tables_spec.append({"table_id": tbl_item["table_id"], "box": t_box_i, "headers": tbl_item["headers"], "rows": tbl_item["rows"], "font_pt": t_pt_i, "highlight_row": tbl_item.get("highlight_row")})
                 if has_bullets:
-                    b_box = {"left": work_box["left"], "top": round(work_box["top"] + row_h + 0.14, 3), "width": work_box["width"], "height": round(max(0.95, work_box["height"] - row_h - 0.14), 3)}
+                    b_top = round(work_box["top"] + row_h + 0.12, 3)
+                    b_h = round(max(0.40, work_bottom - b_top), 3)
+                    b_box = {"left": work_box["left"], "top": b_top, "width": work_box["width"], "height": b_h}
                     b_pt, b_fits = fit_font_size(bullets, b_box["width"], b_box["height"], min(b_target, 14.5), b_min, is_bullet=True)
                     if not b_fits:
                         overflow_action = "split_page" if (max_slides_budget is None or total_slides < max_slides_budget) else "shorten"
@@ -796,47 +805,76 @@ def _compute_slide_render_spec(
                     body_spec = {"use_placeholder": False, "ph_type": "body", "ph_idx": None, "lines": bullets, "font_pt": b_pt, "box": b_box}
                 else:
                     chosen_body_pt = tables_spec[0]["font_pt"]
-            else:
-                tbl = tables[0]
-                deferred_t2_spec = None
-                if has_figs:
-                    # Top row: table(s) (left) + figure (right); if bullets also exist, place bullets cleanly below!
-                    row_h = round(work_box["height"] * (0.64 if has_bullets else 1.0), 3)
-                    t_left_w = round(work_box["width"] * 0.56, 3)
-                    t_box = {"left": work_box["left"], "top": work_box["top"], "width": t_left_w, "height": round((row_h - 0.10) / 2.0, 3) if n_tbls >= 2 else row_h}
-                    f_box = {"left": round(work_box["left"] + work_box["width"] * 0.59, 3), "top": work_box["top"], "width": round(work_box["width"] * 0.41, 3), "height": row_h}
-                    if n_tbls >= 2:
-                        t2 = tables[1]
-                        t2_h = round((row_h - 0.10) / 2.0, 3)
-                        t2_box = {"left": work_box["left"], "top": round(work_box["top"] + t2_h + 0.10, 3), "width": t_left_w, "height": t2_h}
-                        deferred_t2_spec = {"table_id": t2["table_id"], "box": t2_box, "headers": t2["headers"], "rows": t2["rows"], "font_pt": float(tb_pol.get("floor_hard", 11.0)), "highlight_row": t2.get("highlight_row")}
-                    fig = figures[0]
-                    cap_h = 0.34 if fig.get("caption") else 0.0
-                    img_fit = fit_image_in_box(fig["width_px"], fig["height_px"], {"left": f_box["left"], "top": f_box["top"], "width": f_box["width"], "height": max(0.8, f_box["height"] - cap_h)})
+            elif has_figs:
+                # Mixed tables + figures: place tables on left stack & ALL fitting figures on right grid (strictly inside work_bottom!)
+                row_h = round(work_box["height"] * (0.64 if has_bullets else 1.0), 3)
+                t_left_w = round(work_box["width"] * 0.55, 3)
+                f_area_left = round(work_box["left"] + work_box["width"] * 0.58, 3)
+                f_area_w = round(work_box["width"] * 0.42, 3)
+
+                # Place up to 2 stacked tables (or 3 if tall enough); overflow tables remain unplaced and flagged
+                max_t_stack = 3 if row_h >= 3.2 else (2 if row_h >= 1.8 else 1)
+                t_count_place = min(n_tbls, max_t_stack)
+                t_gap = 0.10
+                t_each_h = round((row_h - t_gap * (t_count_place - 1)) / max(1, t_count_place), 3)
+                for ti_idx, tbl_item in enumerate(tables[:t_count_place]):
+                    t_top_i = round(work_box["top"] + ti_idx * (t_each_h + t_gap), 3)
+                    t_box_i = {"left": work_box["left"], "top": t_top_i, "width": t_left_w, "height": round(min(t_each_h, work_box["top"] + row_h - t_top_i), 3)}
+                    t_pt_i = float(tb_pol.get("floor_hard", 11.0)) if t_count_place >= 2 else float(tb_pol.get("min", 11.5))
+                    tables_spec.append({"table_id": tbl_item["table_id"], "box": t_box_i, "headers": tbl_item["headers"], "rows": tbl_item["rows"], "font_pt": t_pt_i, "highlight_row": tbl_item.get("highlight_row")})
+
+                # Place up to 4 figures in a 1x1, 2x1 stack, or 2x2 grid inside right area
+                n_figs_in = len(figures)
+                if n_figs_in == 1:
+                    f_cols, f_rows, max_f_place = 1, 1, 1
+                elif n_figs_in == 2:
+                    f_cols, f_rows, max_f_place = (1, 2, 2) if row_h >= 2.0 else (2, 1, 2)
+                else:
+                    f_cols, f_rows, max_f_place = (2, 2, 4) if (row_h >= 2.0 and f_area_w >= 2.6) else (2, 1, 2)
+                fg_gap = 0.10
+                cell_w = round((f_area_w - fg_gap * (f_cols - 1)) / f_cols, 3)
+                cell_h = round((row_h - fg_gap * (f_rows - 1)) / f_rows, 3)
+                for fi_idx, fig in enumerate(figures[:max_f_place]):
+                    fc = fi_idx % f_cols
+                    fr = fi_idx // f_cols
+                    cx_f = round(f_area_left + fc * (cell_w + fg_gap), 3)
+                    cy_f = round(work_box["top"] + fr * (cell_h + fg_gap), 3)
+                    avail_fh = round(min(cell_h, work_box["top"] + row_h - cy_f), 3)
+                    if avail_fh < 0.45 or cell_w < 0.60:
+                        continue
+                    cap_h = 0.28 if (fig.get("caption") and avail_fh >= 1.1) else 0.0
+                    img_fit = fit_image_in_box(fig["width_px"], fig["height_px"], {"left": cx_f, "top": cy_f, "width": cell_w, "height": max(0.35, avail_fh - cap_h)})
                     figures_spec.append(
                         {
                             "id": fig["id"],
                             "image_path": fig["image_path"],
                             "box": img_fit,
-                            "caption": fig.get("caption", ""),
-                            "caption_box": {"left": f_box["left"], "top": round(img_fit["top"] + img_fit["height"] + 0.04, 3), "width": f_box["width"], "height": cap_h} if cap_h else None,
-                            "caption_pt": 10.5,
+                            "caption": fig.get("caption", "") if cap_h else "",
+                            "caption_box": {"left": cx_f, "top": round(min(cy_f + avail_fh - cap_h, img_fit["top"] + img_fit["height"] + 0.03), 3), "width": cell_w, "height": cap_h} if cap_h else None,
+                            "caption_pt": 10.0,
                         }
                     )
-                    if has_bullets:
-                        b_box = {"left": work_box["left"], "top": round(work_box["top"] + row_h + 0.14, 3), "width": work_box["width"], "height": round(max(0.95, work_box["height"] - row_h - 0.14), 3)}
-                        b_pt, b_fits = fit_font_size(bullets, b_box["width"], b_box["height"], min(b_target, 14.5), b_min, is_bullet=True)
-                        if not b_fits:
-                            overflow_action = "split_page" if (max_slides_budget is None or total_slides < max_slides_budget) else "shorten"
-                        chosen_body_pt = b_pt
-                        body_spec = {"use_placeholder": False, "ph_type": "body", "ph_idx": None, "lines": bullets, "font_pt": b_pt, "box": b_box}
-                elif has_bullets:
-                    # Top: native table (55-62% height), Bottom: concise bullets
+                if has_bullets:
+                    b_top = round(work_box["top"] + row_h + 0.12, 3)
+                    b_h = round(max(0.40, work_bottom - b_top), 3)
+                    b_box = {"left": work_box["left"], "top": b_top, "width": work_box["width"], "height": b_h}
+                    b_pt, b_fits = fit_font_size(bullets, b_box["width"], b_box["height"], min(b_target, 14.5), b_min, is_bullet=True)
+                    if not b_fits:
+                        overflow_action = "split_page" if (max_slides_budget is None or total_slides < max_slides_budget) else "shorten"
+                    chosen_body_pt = b_pt
+                    body_spec = {"use_placeholder": False, "ph_type": "body", "ph_idx": None, "lines": bullets, "font_pt": b_pt, "box": b_box}
+                else:
+                    chosen_body_pt = tables_spec[0]["font_pt"] if tables_spec else b_min
+            else:
+                tbl = tables[0]
+                if has_bullets:
                     n_r = len(tbl["rows"]) + 1
-                    t_ratio = min(0.65, max(0.45, n_r * 0.11))
+                    t_ratio = min(0.64, max(0.44, n_r * 0.11))
                     t_h = round(work_box["height"] * t_ratio, 3)
                     t_box = {"left": work_box["left"], "top": work_box["top"], "width": work_box["width"], "height": t_h}
-                    b_box = {"left": work_box["left"], "top": round(work_box["top"] + t_h + 0.16, 3), "width": work_box["width"], "height": round(max(1.0, work_box["height"] - t_h - 0.16), 3)}
+                    b_top = round(work_box["top"] + t_h + 0.14, 3)
+                    b_h = round(max(0.40, work_bottom - b_top), 3)
+                    b_box = {"left": work_box["left"], "top": b_top, "width": work_box["width"], "height": b_h}
                     b_pt, b_fits = fit_font_size(bullets, b_box["width"], b_box["height"], min(b_target, 15.0), b_min, is_bullet=True)
                     if not b_fits:
                         overflow_action = "split_page" if (max_slides_budget is None or total_slides < max_slides_budget) else "shorten"
@@ -865,12 +903,10 @@ def _compute_slide_render_spec(
                         "highlight_row": tbl.get("highlight_row"),
                     }
                 )
-                if deferred_t2_spec is not None:
-                    tables_spec.append(deferred_t2_spec)
                 if not body_spec:
                     chosen_body_pt = t_pt
 
-        # Case B: Multiple figures side-by-side (render ALL figures up to 4 cleanly — never silently drop!)
+        # Case B: Multiple figures side-by-side (strictly clamped inside work_bottom!)
         elif len(figures) >= 2:
             n_f = len(figures)
             has_b = bool(bullets)
@@ -879,62 +915,62 @@ def _compute_slide_render_spec(
             col_w = (work_box["width"] - gap * (n_f - 1)) / max(1, n_f)
             for idx_f, fig in enumerate(figures):
                 fx = work_box["left"] + idx_f * (col_w + gap)
-                cap_h = 0.34 if fig.get("caption") else 0.0
-                img_fit = fit_image_in_box(fig["width_px"], fig["height_px"], {"left": fx, "top": work_box["top"], "width": max(0.8, col_w), "height": max(0.8, fig_area_h - cap_h)})
+                cap_h = 0.32 if (fig.get("caption") and fig_area_h >= 1.1) else 0.0
+                img_fit = fit_image_in_box(fig["width_px"], fig["height_px"], {"left": fx, "top": work_box["top"], "width": max(0.6, col_w), "height": max(0.4, fig_area_h - cap_h)})
                 figures_spec.append(
                     {
                         "id": fig["id"],
                         "image_path": fig["image_path"],
                         "box": img_fit,
-                        "caption": fig.get("caption", ""),
-                        "caption_box": {"left": round(fx, 3), "top": round(img_fit["top"] + img_fit["height"] + 0.04, 3), "width": round(max(0.8, col_w), 3), "height": cap_h} if cap_h else None,
+                        "caption": fig.get("caption", "") if cap_h else "",
+                        "caption_box": {"left": round(fx, 3), "top": round(min(work_box["top"] + fig_area_h - cap_h, img_fit["top"] + img_fit["height"] + 0.04), 3), "width": round(max(0.6, col_w), 3), "height": cap_h} if cap_h else None,
                         "caption_pt": 10.5,
                     }
                 )
             if has_b:
-                b_box = {"left": work_box["left"], "top": round(work_box["top"] + fig_area_h + 0.12, 3), "width": work_box["width"], "height": round(max(1.0, work_box["height"] - fig_area_h - 0.12), 3)}
+                b_top = round(work_box["top"] + fig_area_h + 0.12, 3)
+                b_h = round(max(0.40, work_bottom - b_top), 3)
+                b_box = {"left": work_box["left"], "top": b_top, "width": work_box["width"], "height": b_h}
                 b_pt, b_fits = fit_font_size(bullets, b_box["width"], b_box["height"], min(b_target, 15.0), b_min, is_bullet=True)
                 if not b_fits:
                     overflow_action = "split_page" if (max_slides_budget is None or total_slides < max_slides_budget) else "shorten"
                 chosen_body_pt = b_pt
                 body_spec = {"use_placeholder": False, "ph_type": "body", "ph_idx": None, "lines": bullets, "font_pt": b_pt, "box": b_box}
 
-        # Case C: Single figure + optional bullets (adaptive wide top-bottom vs standard left-right!)
+        # Case C: Single figure + optional bullets (adaptive wide top-bottom vs standard left-right, strictly clamped!)
         elif len(figures) == 1:
             fig = figures[0]
             wide_thresh = float((policy.get("visual_adaptation") or {}).get("wide_figure_aspect_threshold", 1.8))
             is_wide = float(fig["aspect_ratio"]) >= wide_thresh
-            cap_h = 0.34 if fig.get("caption") else 0.0
+            cap_h = 0.34 if (fig.get("caption") and work_box["height"] >= 1.2) else 0.0
 
             if not bullets:
-                # Figure occupies full work_box cleanly centered
-                img_fit = fit_image_in_box(fig["width_px"], fig["height_px"], {"left": work_box["left"], "top": work_box["top"], "width": work_box["width"], "height": max(1.0, work_box["height"] - cap_h)})
+                img_fit = fit_image_in_box(fig["width_px"], fig["height_px"], {"left": work_box["left"], "top": work_box["top"], "width": work_box["width"], "height": max(0.45, work_box["height"] - cap_h)})
                 figures_spec.append(
                     {
                         "id": fig["id"],
                         "image_path": fig["image_path"],
                         "box": img_fit,
-                        "caption": fig.get("caption", ""),
-                        "caption_box": {"left": work_box["left"], "top": round(img_fit["top"] + img_fit["height"] + 0.05, 3), "width": work_box["width"], "height": cap_h} if cap_h else None,
+                        "caption": fig.get("caption", "") if cap_h else "",
+                        "caption_box": {"left": work_box["left"], "top": round(min(work_bottom - cap_h, img_fit["top"] + img_fit["height"] + 0.04), 3), "width": work_box["width"], "height": cap_h} if cap_h else None,
                         "caption_pt": 11.0,
                     }
                 )
             elif is_wide:
-                # Top-bottom split for wide figures (aspect >= 1.8)
                 top_h = round(work_box["height"] * 0.54, 3)
-                img_fit = fit_image_in_box(fig["width_px"], fig["height_px"], {"left": work_box["left"], "top": work_box["top"], "width": work_box["width"], "height": max(1.0, top_h - cap_h)})
+                img_fit = fit_image_in_box(fig["width_px"], fig["height_px"], {"left": work_box["left"], "top": work_box["top"], "width": work_box["width"], "height": max(0.45, top_h - cap_h)})
                 figures_spec.append(
                     {
                         "id": fig["id"],
                         "image_path": fig["image_path"],
                         "box": img_fit,
-                        "caption": fig.get("caption", ""),
-                        "caption_box": {"left": work_box["left"], "top": round(img_fit["top"] + img_fit["height"] + 0.04, 3), "width": work_box["width"], "height": cap_h} if cap_h else None,
+                        "caption": fig.get("caption", "") if cap_h else "",
+                        "caption_box": {"left": work_box["left"], "top": round(min(work_box["top"] + top_h - cap_h, img_fit["top"] + img_fit["height"] + 0.04), 3), "width": work_box["width"], "height": cap_h} if cap_h else None,
                         "caption_pt": 10.5,
                     }
                 )
-                b_top = round(img_fit["top"] + img_fit["height"] + cap_h + 0.14, 3)
-                b_box = {"left": work_box["left"], "top": b_top, "width": work_box["width"], "height": round(max(1.0, work_box["top"] + work_box["height"] - b_top), 3)}
+                b_top = round(min(work_bottom - 0.40, img_fit["top"] + img_fit["height"] + cap_h + 0.12), 3)
+                b_box = {"left": work_box["left"], "top": b_top, "width": work_box["width"], "height": round(max(0.40, work_bottom - b_top), 3)}
                 b_pt, b_fits = fit_font_size(bullets, b_box["width"], b_box["height"], min(b_target, 15.5), b_min, is_bullet=True)
                 if not b_fits:
                     overflow_action = "split_page" if (max_slides_budget is None or total_slides < max_slides_budget) else "shorten"
@@ -943,20 +979,19 @@ def _compute_slide_render_spec(
                 chosen_body_pt = b_pt
                 body_spec = {"use_placeholder": False, "ph_type": "body", "ph_idx": None, "lines": bullets, "font_pt": b_pt, "box": b_box}
             else:
-                # Left-right split: bullets left (49%), figure vertically centered right (48%)
                 gap = 0.25
                 left_w = round((work_box["width"] - gap) * 0.50, 3)
                 right_w = round(work_box["width"] - gap - left_w, 3)
                 b_box = {"left": work_box["left"], "top": work_box["top"], "width": left_w, "height": work_box["height"]}
-                f_box = {"left": round(work_box["left"] + left_w + gap, 3), "top": work_box["top"], "width": right_w, "height": max(1.0, work_box["height"] - cap_h)}
+                f_box = {"left": round(work_box["left"] + left_w + gap, 3), "top": work_box["top"], "width": right_w, "height": max(0.45, work_box["height"] - cap_h)}
                 img_fit = fit_image_in_box(fig["width_px"], fig["height_px"], f_box, align_v="center")
                 figures_spec.append(
                     {
                         "id": fig["id"],
                         "image_path": fig["image_path"],
                         "box": img_fit,
-                        "caption": fig.get("caption", ""),
-                        "caption_box": {"left": f_box["left"], "top": round(img_fit["top"] + img_fit["height"] + 0.05, 3), "width": right_w, "height": cap_h} if cap_h else None,
+                        "caption": fig.get("caption", "") if cap_h else "",
+                        "caption_box": {"left": f_box["left"], "top": round(min(work_bottom - cap_h, img_fit["top"] + img_fit["height"] + 0.04), 3), "width": right_w, "height": cap_h} if cap_h else None,
                         "caption_pt": 10.5,
                     }
                 )
@@ -1512,6 +1547,10 @@ def main() -> None:
     short_title = str(plan.get("short_title") or plan.get("footer_text") or (slides[0]["title"][:42] if slides else "")).strip()
     rendered_specs: List[Dict[str, Any]] = []
     report_slides: List[Dict[str, Any]] = []
+
+    if not (tpl_contract.get("layouts") or []):
+        emit_error("TEMPLATE_INVALID", "template_contract.json contains 0 slideLayouts; cannot build deck.")
+        return
 
     for sl in slides:
         lay_info = _select_layout(sl, tpl_contract)

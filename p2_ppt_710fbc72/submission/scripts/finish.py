@@ -787,7 +787,19 @@ def main() -> None:
         return len(ta & tb) / max(1, len(ta))
 
     source_content_losses: List[str] = []
+    unplaced_slide_objects: List[str] = []
     rep_by_idx = {int(r["slide_index"]): r for r in (adaptation_report.get("slides") or []) if "slide_index" in r}
+    for pl in plan_slides:
+        t_idx = pl["slide_index"]
+        rep_sl = rep_by_idx.get(t_idx) or {}
+        if rep_sl.get("unplaced_objects"):
+            unplaced_slide_objects.append(f"slide {t_idx}: unplaced objects {rep_sl['unplaced_objects']}")
+    if unplaced_slide_objects:
+        if mode in ("migrate", "hybrid"):
+            source_content_losses.extend(unplaced_slide_objects)
+        else:
+            hard_fails.append(f"UNPLACED_SLIDE_OBJECTS: {unplaced_slide_objects[:6]}")
+
     if mode in ("migrate", "hybrid") and source_deck:
         rb_by_idx = {s["slide_index"]: s for s in rb["slides"]}
         src_by_idx = {int(s["slide_index"]): s for s in source_deck["slides"]}
@@ -796,9 +808,6 @@ def main() -> None:
             s_idx = pl.get("source_slide_index")
             t_idx = pl["slide_index"]
             rb_sl = rb_by_idx.get(t_idx)
-            rep_sl = rep_by_idx.get(t_idx) or {}
-            if rep_sl.get("unplaced_objects"):
-                source_content_losses.append(f"slide {t_idx}: unplaced objects {rep_sl['unplaced_objects']}")
             if s_idx in src_by_idx and rb_sl:
                 mapped_src.add(s_idx)
                 orig = src_by_idx[s_idx]
@@ -914,12 +923,27 @@ def main() -> None:
                         hu = extract_header_unit(hdrs[ci]) if ci < len(hdrs) else ""
                         table_texts.append((str(val), hu))
 
-        # In Mode C (hybrid), collect corresponding source_deck slide text/tables for legitimately migrated numbers
+        # In Mode C (hybrid), collect corresponding source_deck slide text/tables/charts for legitimately migrated numbers
         src_slide_concat = ""
         src_slide_table_cells: List[Tuple[str, str]] = []
         if mode == "hybrid" and pl.get("source_slide_index") in src_deck_by_idx:
             osrc = src_deck_by_idx[pl["source_slide_index"]]
             parts_src = [osrc.get("title") or "", osrc.get("speaker_notes") or ""] + list(osrc.get("bullets") or [])
+            for och in osrc.get("charts") or []:
+                if och.get("title"):
+                    parts_src.append(str(och["title"]))
+                ch_hdrs = och.get("headers") or []
+                for ch_row in och.get("rows") or []:
+                    for ci, val in enumerate(ch_row):
+                        hu = extract_header_unit(ch_hdrs[ci]) if ci < len(ch_hdrs) else ""
+                        src_slide_table_cells.append((str(val), hu))
+                        parts_src.append(str(val))
+                for sr in och.get("series") or []:
+                    if sr.get("name"):
+                        parts_src.append(str(sr["name"]))
+                    for sv in sr.get("values") or []:
+                        src_slide_table_cells.append((str(sv), ""))
+                        parts_src.append(str(sv))
             src_slide_concat = "\n".join(str(x) for x in parts_src if x)
             for otb in osrc.get("tables") or []:
                 ohdrs = otb.get("headers") or []
@@ -1028,8 +1052,9 @@ def main() -> None:
         warnings.append(f"UNCITED_PAPER_NUMBER: {uncited_paper_numbers[:6]}")
 
     dim5 = {
-        "passed": not (source_content_losses or unresolved_spans or derivation_errors or attribution_errors or numeric_errors),
+        "passed": not (source_content_losses or unplaced_slide_objects or unresolved_spans or derivation_errors or attribution_errors or numeric_errors),
         "source_content_losses": source_content_losses,
+        "unplaced_slide_objects": unplaced_slide_objects,
         "unresolved_spans": unresolved_spans,
         "derivation_errors": derivation_errors,
         "attribution_errors": attribution_errors,

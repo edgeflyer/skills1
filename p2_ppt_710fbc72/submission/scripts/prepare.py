@@ -852,9 +852,21 @@ def main() -> None:
             missing_required_template = True
 
     try:
+        with zipfile.ZipFile(tpl_path, "r") as _tzf:
+            _tnames = set(_tzf.namelist())
+            for _req_part in ("[Content_Types].xml", "_rels/.rels", "ppt/presentation.xml"):
+                if _req_part not in _tnames:
+                    raise ValueError(f"missing required OPC part '{_req_part}'")
         tpl_contract = parse_template_contract_stdlib(tpl_path)
     except Exception as exc:
         emit_error("TEMPLATE_INVALID", f"Failed to parse target template {tpl_rel}: {exc}", path=str(tpl_path))
+        return
+    if not tpl_contract.get("masters") or not tpl_contract.get("layouts"):
+        emit_error(
+            "TEMPLATE_INVALID",
+            f"Target template {tpl_rel} has {len(tpl_contract.get('masters') or [])} master(s) and {len(tpl_contract.get('layouts') or [])} layout(s); at least 1 slideMaster and 1 slideLayout are required.",
+            path=str(tpl_path),
+        )
         return
 
     tpl_contract["template_rel"] = tpl_rel
