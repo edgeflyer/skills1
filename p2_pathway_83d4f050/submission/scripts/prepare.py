@@ -31,12 +31,14 @@ def profile_svg(path: Path) -> Dict[str, Any]:
         info["bytes"] = len(raw)
         info["text_elements"] = raw.count("<text")
         info["has_ids"] = bool(re.search(r'\bid="', raw))
+        info["has_tspans"] = "<tspan" in raw
+        info["has_inline_style"] = 'style="' in raw
         info["has_data_src"] = "data-src=" in raw
         info["matplotlib"] = "matplotlib" in raw[:3000].lower()
         parsed = P.parse_svg(path)
         info["texts"] = [t["text"] for t in parsed["texts"] if t["text"]][:40]
         cols: Dict[str, int] = {}
-        for c in re.findall(r"(?:fill|stroke)\s*[:=]\s*\"?(#[0-9a-fA-F]{6})", raw):
+        for c in re.findall(r"(?:fill|stroke)\s*[:=]\s*\"?(#[0-9a-fA-F]{3,6})\b", raw):
             cols[c.lower()] = cols.get(c.lower(), 0) + 1
         info["colors"] = dict(sorted(cols.items(), key=lambda kv: -kv[1])[:8])
         info["elements"] = len(raw)

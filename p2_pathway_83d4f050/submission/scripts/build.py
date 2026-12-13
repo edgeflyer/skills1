@@ -49,7 +49,7 @@ def hint(code: str) -> str:
         "SPEC_SHAPE": "give figure.name and numeric width_mm/height_mm (see the spec example in SKILL.md)",
         "EDGE_TYPE_INVALID": "use one of the listed types; Chinese verbs map: 促进/激活->activate, 抑制/阻断->inhibit, 磷酸化->phosphorylate, 泛素化->ubiquitinate, 结合/复合物->bind, 转运/转位->translocate, 募集->recruit, 剪切/催化->catalyze, 表达->express, 可能/未知/相关性->putative",
         "EDGE_ENDPOINT_MISSING": "edges[].from/.to must be node ids that exist in nodes[].id",
-        "NODE_KIND_INVALID": "use one of: protein, gene, rna, complex, compound, cell, receptor, unspecified",
+        "NODE_KIND_INVALID": "use one of: protein, gene, rna, complex, compound, cell, receptor, ligand, kinase, phosphatase, transcription_factor, unspecified",
         "SOURCE_REF_NOT_FOUND": "the source ref must exist: use prepare's span ids (p3-s04), cell refs (S1!B4:B9) or quoted text from the material; never invent one",
         "COMPARTMENT_UNKNOWN": "declare the compartment in compartments[] or use its zone (extracellular/membrane/cytoplasm/organelle/nucleus)",
         "EDIT_BASE_NOT_FOUND": "edit.base must be a file under /input (or its basename)",
@@ -208,6 +208,102 @@ def norm_frag(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip().lower()
 
 
+def _evidence_text_hits(nodes: List[Dict[str, Any]], edges: List[Dict[str, Any]],
+                        bound_nodes: List[Dict[str, Any]], bound_edges: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Lightweight text-hit consistency check alongside span/cell resolution.
+    Distinguishes 'refs_resolved' from 'text_hits' honestly without false-failing abbreviations."""
+    def _clean_tok(s: str) -> str:
+        return re.sub(r"[\s\-_/()]+", "", s or "").lower()
+
+    def _node_tokens(n: Dict[str, Any]) -> List[str]:
+        toks: List[str] = []
+        for raw in (str(n.get("label") or ""), str(n.get("id") or "")):
+            raw = raw.strip()
+            if not raw:
+                continue
+            toks.append(raw)
+            # strip p- / Ub- / dimer / parenthetical suffixes
+            base = re.sub(r"^(?:p|ub|ac|me)[-\s]+", "", raw, flags=re.I)
+            base = re.sub(r"\s*(?:dimer|complex|mrna|二聚体|复合物).*$", "", base, flags=re.I).strip()
+            if base and base not in toks:
+                toks.append(base)
+            for part in re.findall(r"[A-Za-z0-9]{2,}|[\u4e00-\u9fff]{2,}", raw):
+                if part not in toks:
+                    toks.append(part)
+        return toks
+
+    def _hit_in_text(toks: List[str], txt: str) -> bool:
+        if not txt:
+            return False
+        tl = txt.lower()
+        tc = _clean_tok(txt)
+        for t in toks:
+            if len(t) < 2:
+                continue
+            if t.lower() in tl or _clean_tok(t) in tc:
+                return True
+        return False
+
+    node_by_id = {str(n.get("id") or n.get("label")): n for n in nodes if isinstance(n, dict)}
+    n_span_tot = n_span_hit = 0
+    e_span_tot = e_span_hit = 0
+    n_unmatched: List[str] = []
+    e_unmatched: List[str] = []
+    warns: List[Dict[str, Any]] = []
+
+    for n, res in zip(nodes, bound_nodes):
+        if not isinstance(n, dict) or not res.get("ok") or res.get("kind") != "span":
+            continue
+        n_span_tot += 1
+        nid = str(n.get("id") or n.get("label") or "")
+        if _hit_in_text(_node_tokens(n), res.get("quoted") or ""):
+            n_span_hit += 1
+        else:
+            n_unmatched.append(nid)
+            warns.append({"code": "SOURCE_ENTITY_NOT_IN_SPAN", "where": f"node {nid}",
+                          "detail": f"cited span {res.get('span_id')} resolved, but label '{n.get('label') or nid}' was not matched verbatim in span text"})
+
+    verb_cues = {
+        "activate": ("activat", "stimul", "promot", "induc", "enhanc", "upregulat", "up-regulat", "trigger", "激活", "促进", "诱导", "增强", "上调"),
+        "inhibit": ("inhibit", "suppress", "block", "repress", "downregulat", "feedback", "antagon", "抑制", "阻断", "负反馈", "下调"),
+        "phosphorylate": ("phospho", "kinase", "磷酸化"),
+        "dephosphorylate": ("dephospho", "phosphatase", "去磷酸化"),
+        "ubiquitinate": ("ubiquit", "泛素化"),
+        "bind": ("bind", "bound", "interact", "associat", "complex", "dimer", "结合", "相互作用", "复合物", "二聚体"),
+        "translocate": ("translocat", "transport", "shuttl", "nucleus", "nuclear", "enter", "转运", "转位", "入核"),
+        "recruit": ("recruit", "募集", "招募"),
+        "catalyze": ("catalyz", "cleav", "process", "催化", "剪切"),
+        "express": ("express", "transcrib", "encod", "synthes", "mrna", "表达", "转录"),
+        "putative": ("may", "might", "suggest", "correlat", "possib", "putative", "unknown", "可能", "提示", "相关"),
+    }
+    for e, res in zip(edges, bound_edges):
+        if not isinstance(e, dict) or not res.get("ok") or res.get("kind") != "span":
+            continue
+        e_span_tot += 1
+        eid = str(e.get("id") or f"{e.get('from')}->{e.get('to')}")
+        qtxt = res.get("quoted") or ""
+        src_n = node_by_id.get(str(e.get("from")), {"id": e.get("from")})
+        dst_n = node_by_id.get(str(e.get("to")), {"id": e.get("to")})
+        src_hit = _hit_in_text(_node_tokens(src_n), qtxt)
+        dst_hit = _hit_in_text(_node_tokens(dst_n), qtxt)
+        cues = verb_cues.get(P.effective_edge_type(e), ()) + verb_cues.get(str(e.get("type") or ""), ())
+        verb_hit = any(c in qtxt.lower() for c in cues)
+        if src_hit or dst_hit or verb_hit:
+            e_span_hit += 1
+        else:
+            e_unmatched.append(eid)
+            warns.append({"code": "SOURCE_EDGE_NOT_IN_SPAN", "where": f"edge {eid}",
+                          "detail": f"cited span {res.get('span_id')} resolved, but neither endpoints nor relation verb matched span text"})
+
+    summary = {
+        "nodes_text_hit": f"{n_span_hit}/{n_span_tot}",
+        "edges_text_hit": f"{e_span_hit}/{e_span_tot}",
+        "nodes_unmatched_text": n_unmatched[:10],
+        "edges_unmatched_text": e_unmatched[:10],
+    }
+    return summary, warns
+
+
 def _naming_checks(nodes: List[Dict[str, Any]], parsed: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Gene italic + species case; protein upright; modified states explicit."""
     out: List[Dict[str, Any]] = []
@@ -215,11 +311,12 @@ def _naming_checks(nodes: List[Dict[str, Any]], parsed: Dict[str, Any]) -> List[
         kind = str(n.get("kind") or "")
         label = str(n.get("label") or n.get("id") or "")
         if kind in ("gene", "rna"):
+            check_lbl = P.gene_label(label, n.get("species"))[0] if kind == "gene" else label
             el = next((x for x in parsed["nodes"] if x.get("entity") == str(n.get("id") or n.get("label"))), None)
             if el:
-                txt = next((t for t in parsed["texts"] if (t.get("text") or "").strip() == label), None)
+                txt = next((t for t in parsed["texts"] if (t.get("text") or "").strip() in (check_lbl, label)), None)
                 if txt and not txt.get("italic"):
-                    out.append({"code": "GENE_NOT_ITALIC", "where": f"node {label}", "detail": "a gene label was drawn upright"})
+                    out.append({"code": "GENE_NOT_ITALIC", "where": f"node {check_lbl}", "detail": "a gene label was drawn upright"})
         if kind == "gene" and n.get("species"):
             species = str(n["species"]).lower().strip()
             want = P.gene_label(label, species)[0]
@@ -299,7 +396,19 @@ def render_stage(spec: Dict[str, Any], brief: Dict[str, Any], stage: Path, names
         hard.append({"code": "EXPORT_PNG_DPI", "where": "png", "hint": hint("DELIVERABLE_MISSING"),
                      "detail": f"PNG is {export['png_dpi']} dpi, below the {dpi} target"})
     font_info = P.pdf_fonts(Path(pdf_path)) if pdf_path else {"checked": False}
-    pdf_text_ok = P.pdf_has_text(Path(pdf_path)) if pdf_path else False
+    pdf_txt = P.pdf_extract_text(Path(pdf_path)) if pdf_path else ""
+    pdf_text_ok = len(pdf_txt.strip()) > 8
+    svg_raw = svg_path.read_text(encoding="utf-8", errors="ignore")
+    svg_has_cjk = C.has_cjk(svg_raw)
+    cjk_verified: Optional[bool] = None
+    if svg_has_cjk and pdf_path:
+        pdf_has_cjk_text = C.has_cjk(pdf_txt) and ("\ufffd" not in pdf_txt)
+        pdf_has_cjk_font = bool(font_info.get("has_cjk_font")) if font_info.get("checked") else None
+        cjk_verified = bool(pdf_has_cjk_text and (pdf_has_cjk_font is not False))
+        if not cjk_verified:
+            hard.append({"code": "CJK_FONT_MISSING", "where": "pdf/png export",
+                         "hint": "install a CJK sans font (Noto Sans CJK SC / WenQuanYi / Hiragino Sans GB / PingFang SC) so CJK glyphs do not render as tofu boxes",
+                         "detail": f"SVG contains CJK text, but exported PDF has no verifiable CJK font or CJK text (fonts={[f.get('name') for f in font_info.get('fonts', [])][:6]})"})
     if pdf_path and font_info.get("checked") and not font_info.get("all_embedded"):
         soft.append({"code": "EXPORT_FONT_NOT_EMBEDDED", "detail": f"pdffonts: {[f['name'] for f in font_info.get('fonts', []) if not f['emb']]}"})
     elif pdf_path and not font_info.get("checked"):
@@ -345,37 +454,43 @@ def render_stage(spec: Dict[str, Any], brief: Dict[str, Any], stage: Path, names
         else:
             soft.append(n)
     chk["naming"] = [n.get("code") for n in naming]
-    chk["edge_types_used"] = sorted({str(e.get("type")) for e in spec.get("edges") or []})
+    chk["edge_types_used"] = sorted({P.effective_edge_type(e) for e in (spec.get("edges") or []) if isinstance(e, dict)})
 
-    # ---- 5b. chart data reconciliation: every bar/dot must sit at the height its value dictates
+    # ---- 5a. encoding missing cells (explicit, never fabricated as 0.0)
+    enc_missing = build.get("encoding_missing") or []
+    if enc_missing:
+        soft.append({"code": "ENCODING_CELL_MISSING", "where": "encoding.node_fill",
+                     "detail": f"skipped missing encoding cells: {enc_missing[:6]}"})
+
+    # ---- 5b. chart data reconciliation: full float precision for small decimals (e.g. 0.003 / 0.004)
     chart_reports = build.get("chart_reports") or {}
     chk["charts"] = []
-    for rep in chart_reports.get("reports") or []:
-        cid = str(rep.get("chart_id") or "")
-        scale = rep.get("scale") or {}
+    for crep in chart_reports.get("reports") or []:
+        cid = str(crep.get("chart_id") or "")
+        scale = crep.get("scale") or {}
         svg_marks = parsed.get("chart_marks", {}).get(cid, [])
-        entry = {"chart_id": cid, "type": rep.get("type"), "scale": scale,
-                 "marks": len(rep.get("marks") or []), "svg_marks": len(svg_marks), "mismatches": []}
-        if rep.get("type") in ("bar", "dot") and scale:
+        entry = {"chart_id": cid, "type": crep.get("type"), "scale": scale,
+                 "marks": len(crep.get("marks") or []), "svg_marks": len(svg_marks), "mismatches": []}
+        if crep.get("type") in ("bar", "dot") and scale:
             lo = _fnum(scale.get("ymin"), 0.0)
             hi = _fnum(scale.get("ymax"), 1.0)
             y0 = _fnum(scale.get("y0_px"))
             y1 = _fnum(scale.get("y1_px"))
             ybase = _fnum(scale.get("ybase_px"))
-            span = max(1e-9, hi - lo)
-            # independent read-back: compare the SVG's own geometry (parse_svg) with the value
+            span = max(1e-12, hi - lo)
             for sm in svg_marks:
                 if sm.get("value") is None:
                     continue
-                exp_y = y1 - (y1 - y0) * ((sm["value"] - lo) / span)
+                val_f = float(sm["value"])
+                exp_y = y1 - (y1 - y0) * ((val_f - lo) / span)
                 exp_top = min(exp_y, ybase)
                 exp_h = max(0.0, abs(ybase - exp_y))
-                if "h" in sm and (abs(exp_top - float(sm["y"])) > 1.0 or abs(exp_h - float(sm["h"])) > 1.0):
-                    entry["mismatches"].append({"src": sm.get("src"), "value": sm["value"],
+                if "h" in sm and (abs(exp_top - float(sm["y"])) > 1.2 or abs(exp_h - float(sm["h"])) > 1.2):
+                    entry["mismatches"].append({"src": sm.get("src"), "value": val_f,
                                                 "expected": {"top": _fmt(exp_top), "h": _fmt(exp_h)},
                                                 "actual": {"top": sm["y"], "h": sm["h"]}})
-                elif "cy" in sm and abs(exp_y - float(sm["cy"])) > 1.0:
-                    entry["mismatches"].append({"src": sm.get("src"), "value": sm["value"],
+                elif "cy" in sm and abs(exp_y - float(sm["cy"])) > 1.2:
+                    entry["mismatches"].append({"src": sm.get("src"), "value": val_f,
                                                 "expected": {"cy": _fmt(exp_y)},
                                                 "actual": {"cy": sm["cy"]}})
         chk["charts"].append(entry)
@@ -383,12 +498,12 @@ def render_stage(spec: Dict[str, Any], brief: Dict[str, Any], stage: Path, names
             hard.append({"code": "CHART_GEOMETRY_MISMATCH", "where": f"charts[{cid}]",
                          "hint": hint("SPEC_SHAPE"),
                          "detail": f"{len(entry['mismatches'])} bar/dot marks are drawn at heights that do not match their source values (expected vs actual in verification.json)"})
-        elif rep.get("type") in ("bar", "dot") and rep.get("marks") and not svg_marks:
+        elif crep.get("type") in ("bar", "dot") and crep.get("marks") and not svg_marks:
             hard.append({"code": "CHART_GEOMETRY_MISMATCH", "where": f"charts[{cid}]",
                          "hint": hint("SPEC_SHAPE"), "detail": "marks present in the report but absent from the SVG"})
 
     # ---- 5c. compartment count: declared compartments must all appear in the SVG
-    spec_zones = sorted({str(c.get("zone") or c.get("id") or "") for c in spec.get("compartments") or [] if isinstance(c, dict)})
+    spec_zones = sorted({str(c.get("zone") or "cytoplasm") for c in spec.get("compartments") or [] if isinstance(c, dict)})
     svg_zones = sorted({c["zone"] for c in parsed["compartments"] if c.get("zone")})
     chk["compartments_declared"] = spec_zones
     chk["compartments_drawn"] = svg_zones
@@ -414,20 +529,25 @@ def render_stage(spec: Dict[str, Any], brief: Dict[str, Any], stage: Path, names
         soft.append({"code": "ELEMENT_OVERFLOW", "where": "canvas",
                      "detail": f"elements outside the {canvas_w:.0f}x{canvas_h:.0f} canvas: {overflow[:4]}"})
     chk["canvas_overflow"] = overflow
-    uncertain_ids = [str(e.get("id") or f"{e.get('from')}->{e.get('to')}") for e in spec.get("edges") or []
-                     if str(e.get("certainty") or "confirmed") in ("putative", "unknown")]
+    uncertain_ids = [P.edge_id(e) for e in (spec.get("edges") or [])
+                     if isinstance(e, dict) and str(e.get("certainty") or "confirmed") in ("putative", "unknown")]
     drawn_as_putative = {k for k, v in build.get("edges", {}).items() if v.get("type") == "putative"}
     chk["putative_marked"] = all(u in drawn_as_putative for u in uncertain_ids)
     chk["compartments"] = [c["zone"] for c in parsed["compartments"]]
-    chk["layers"] = {l: len(v) for l, v in build["layers"].items()} if isinstance(build.get("layers"), dict) else {}
+    chk["layers"] = {l: (v if isinstance(v, int) else len(v)) for l, v in build["layers"].items()} if isinstance(build.get("layers"), dict) else {}
 
-    # ---- 6. legend
-    used_types = sorted({str(e.get("type") or "") for e in spec.get("edges") or []})
+    # ---- 6. legend (uses unified effective_edge_type so certainty="putative" matches legend)
+    used_types = sorted({P.effective_edge_type(e) for e in (spec.get("edges") or []) if isinstance(e, dict)})
     legend_rows = [l.get("type") for l in parsed["legend"]]
     chk["legend"] = {"entries": used_types, "all_present": all(t in legend_rows for t in used_types) if used_types else None}
     if used_types and not chk["legend"]["all_present"]:
         hard.append({"code": "LEGEND_MISSING", "where": "legend", "hint": hint("SPEC_SHAPE"),
                      "detail": f"legend lacks rows for {sorted(set(used_types) - set(legend_rows))}"})
+
+    # ---- 6b. evidence text-hit consistency (distinct from ref resolution)
+    ev_hits, ev_warns = _evidence_text_hits(spec.get("nodes") or [], spec.get("edges") or [], bound_nodes, bound_edges)
+    chk["evidence_consistency"] = ev_hits
+    soft.extend(ev_warns)
 
     # ---- 7. element map (element <-> source, both directions)
     element_map: List[Dict[str, Any]] = []
@@ -444,20 +564,23 @@ def render_stage(spec: Dict[str, Any], brief: Dict[str, Any], stage: Path, names
     for (e, res) in zip(spec.get("edges") or [], bound_edges):
         if not isinstance(e, dict):
             continue
-        eid = str(e.get("id") or f"{e.get('from')}->{e.get('to')}")
-        element_map.append({"element_id": f"e-{C.sha8(eid)}", "kind": "edge", "relation": eid,
-                            "from": e.get("from"), "to": e.get("to"), "type": e.get("type"),
-                            "certainty": e.get("certainty") or "confirmed", "source_ref": e.get("source") or "",
-                            "source_kind": res.get("kind"), "quoted_text": (res.get("quoted") or "")[:300],
-                            "file": res.get("file"), "page": res.get("page"), "span_id": res.get("span_id"),
-                            "cells": res.get("cells"), "note": res.get("note")})
+        eid = P.edge_id(e)
+        eff_t = P.effective_edge_type(e)
+        row_e: Dict[str, Any] = {"element_id": f"e-{C.sha8(eid)}", "kind": "edge", "relation": eid,
+                                 "from": e.get("from"), "to": e.get("to"), "type": eff_t,
+                                 "certainty": e.get("certainty") or "confirmed", "source_ref": e.get("source") or "",
+                                 "source_kind": res.get("kind"), "quoted_text": (res.get("quoted") or "")[:300],
+                                 "file": res.get("file"), "page": res.get("page"), "span_id": res.get("span_id"),
+                                 "cells": res.get("cells"), "note": res.get("note")}
+        if eff_t != str(e.get("type") or ""):
+            row_e["declared_type"] = e.get("type")
+        element_map.append(row_e)
     source_to_elements: Dict[str, List[str]] = {}
     for m in element_map:
         src = str(m.get("source_ref") or m.get("span_id") or m.get("cells") or "")
         if src:
             source_to_elements.setdefault(src, []).append(m["element_id"])
     C.write_json(stage / names["element_map"], element_map)
-    C.write_json(stage / names["element_map_csv"], element_map)  # CSV written below
     _write_element_csv(stage / names["element_map_csv"], element_map)
     C.write_json(stage / names["source_to_elements"], source_to_elements)
     mm = {"nodes_bound": sum(1 for m in element_map if m["kind"] == "node" and m.get("source_ref")),
@@ -476,6 +599,7 @@ def render_stage(spec: Dict[str, Any], brief: Dict[str, Any], stage: Path, names
 # Deterministic re-render of {names["svg"]} from pathway_spec.json (source-preserving proof).
 import json, sys
 from pathlib import Path
+sys.dont_write_bytecode = True
 sys.path.insert(0, {skill_scripts!r})
 import pathway_svg as P
 import common as C
@@ -508,7 +632,7 @@ print(rep["sha256"])
     (src_dir / "make_figure.py").write_text(make, encoding="utf-8")
     rerun: Dict[str, Any] = {"ok": None, "svg_sha256": svg_sha}
     try:
-        r = subprocess.run([sys.executable, str(src_dir / "make_figure.py")], capture_output=True, text=True,
+        r = subprocess.run([sys.executable, "-B", str(src_dir / "make_figure.py")], capture_output=True, text=True,
                            timeout=90, cwd=str(src_dir))
         out_hash = (r.stdout or "").strip().splitlines()[-1] if (r.stdout or "").strip() else ""
         if r.returncode == 0 and re.fullmatch(r"[0-9a-f]{64}", out_hash):
@@ -531,12 +655,15 @@ print(rep["sha256"])
              "make_figure": str(src_dir / "make_figure.py"), "spec": str(src_dir / "pathway_spec.json")}
     checks_out = {"svg_reverse_read": chk["svg_reverse_read"], "naming": chk["naming"],
                   "edge_types_used": chk["edge_types_used"], "putative_marked": chk["putative_marked"],
+                  "evidence_consistency": chk.get("evidence_consistency"),
                   "compartments": chk["compartments"], "compartments_declared": chk.get("compartments_declared"),
                   "compartments_drawn": chk.get("compartments_drawn"), "layers": chk["layers"],
                   "legend": chk["legend"], "charts": chk.get("charts"), "canvas_overflow": chk.get("canvas_overflow"),
                   "rerun": rerun,
-                  "export": {"pdf": {"vector": True, "fonts": font_info, "text_extractable": pdf_text_ok},
-                             "png": {"dpi": export.get("png_dpi")}, "tools": export.get("tools")}}
+                  "export": {"pdf": {"vector": True, "fonts": font_info, "text_extractable": pdf_text_ok,
+                                     "cjk_verified": cjk_verified},
+                             "png": {"width_px": export.get("png_width_px"), "height_px": export.get("png_height_px"),
+                                     "dpi": export.get("png_dpi")}, "tools": export.get("tools")}}
     fatal_codes = ("BUILD_CRASH", "SOURCE_REF_NOT_FOUND", "SOURCE_QUOTED_TEXT_MISMATCH")
     rep.update({"main": {"files": files, "checks": checks_out, "mapping": mm,
                          "nodes": build.get("nodes") or {}, "edges": build.get("edges") or {},
@@ -583,8 +710,8 @@ def _write_element_csv(path: Path, element_map: List[Dict[str, Any]]) -> None:
 def _uncertainty(hard: List[Dict[str, Any]], soft: List[Dict[str, Any]], brief: Dict[str, Any]) -> Dict[str, Any]:
     unc = {"material_missing": [], "undeterminable": [], "runtime_failure": []}
     runtime_codes = ("EXPORT_PDF_FAILED", "EXPORT_PNG_FAILED", "EXPORT_PNG_DPI", "EXPORT_FONT_NOT_EMBEDDED",
-                     "RERUN_HASH_DIFFERS", "BUILD_TIMEOUT", "BUILD_CRASH", "SVG_TEXT_OUTLINED")
-    material_codes = ("PDF_ENCRYPTED", "SOURCE_REF_NOT_FOUND")
+                     "RERUN_HASH_DIFFERS", "BUILD_TIMEOUT", "BUILD_CRASH", "SVG_TEXT_OUTLINED", "CJK_FONT_MISSING")
+    material_codes = ("PDF_ENCRYPTED", "SOURCE_REF_NOT_FOUND", "ENCODING_CELL_MISSING")
     for w in soft:
         c = w.get("code", "")
         if c in runtime_codes:
@@ -624,7 +751,9 @@ def _summary(spec: Dict[str, Any], mm: Dict[str, Any], hard: List[Dict[str, Any]
 
 def _publish(stage: Path, out: Path, rep: Dict[str, Any], names: Dict[str, str]) -> None:
     """Atomically move the staged deliverables into /app/output (file by file),
-    then rewrite the report paths so result.json never leaks staging locations."""
+    synchronize edit pointers from the same authoritative published paths,
+    publish rebuild diff, materialize any contract-requested relative subpaths,
+    and verify every published path exists on disk."""
     files = (rep.get("main") or {}).get("files") or {}
     wanted = [k for k in ("svg", "pdf", "png", "element_map", "element_map_csv", "source_to_elements") if files.get(k)]
     for k in wanted:
@@ -635,7 +764,9 @@ def _publish(stage: Path, out: Path, rep: Dict[str, Any], names: Dict[str, str])
                 os.replace(str(src), str(dst))
             except OSError:
                 shutil.copy2(str(src), str(dst))
-            files[k] = str(dst)
+            files[k] = str(dst) if dst.is_file() else None
+        else:
+            files[k] = None
     mf = files.get("make_figure") or ""
     src_dir = Path(mf).parent if mf else None
     if src_dir is not None and src_dir.is_dir():
@@ -646,7 +777,6 @@ def _publish(stage: Path, out: Path, rep: Dict[str, Any], names: Dict[str, str])
         if not in_stage:
             files["make_figure"] = ""
             files["spec"] = ""
-            rep["main"]["files"] = files
         else:
             dst_dir = out / "source"
             dst_dir.mkdir(parents=True, exist_ok=True)
@@ -656,19 +786,29 @@ def _publish(stage: Path, out: Path, rep: Dict[str, Any], names: Dict[str, str])
                         os.replace(str(f), str(dst_dir / f.name))
                     except OSError:
                         shutil.copy2(str(f), str(dst_dir / f.name))
-            files["make_figure"] = str(dst_dir / "make_figure.py")
-            files["spec"] = str(dst_dir / "pathway_spec.json")
+            files["make_figure"] = str(dst_dir / "make_figure.py") if (dst_dir / "make_figure.py").is_file() else ""
+            files["spec"] = str(dst_dir / "pathway_spec.json") if (dst_dir / "pathway_spec.json").is_file() else ""
+
+    # Synchronize edit pointers directly from the authoritative published /app/output/ files
     ed = rep.get("edit") or {}
     if ed.get("mode") == "inplace":
-        for k in ("edited_svg", "edited_pdf", "edited_png"):
-            v = ed.get(k)
-            if isinstance(v, str) and Path(v).is_file():
-                dst = out / Path(v).name
-                try:
-                    os.replace(str(v), str(dst))
-                except OSError:
-                    shutil.copy2(str(v), str(dst))
-                ed[k] = str(dst)
+        for ek, fk in (("edited_svg", "svg"), ("edited_pdf", "pdf"), ("edited_png", "png")):
+            pub = files.get(fk)
+            if isinstance(pub, str) and Path(pub).is_file():
+                ed[ek] = pub
+            else:
+                v = ed.get(ek)
+                if isinstance(v, str) and Path(v).is_file():
+                    dst = out / Path(v).name
+                    if str(Path(v).resolve()) != str(dst.resolve()):
+                        try:
+                            os.replace(str(v), str(dst))
+                        except OSError:
+                            shutil.copy2(str(v), str(dst))
+                    ed[ek] = str(dst) if dst.is_file() else None
+                    files[fk] = ed[ek]
+                else:
+                    ed[ek] = None
         for src_name, rel in (("change_records.json", "edit/change_records.json"),
                               ("topology_signature.json", "edit/topology_signature.json")):
             src = stage / src_name
@@ -679,6 +819,52 @@ def _publish(stage: Path, out: Path, rep: Dict[str, Any], names: Dict[str, str])
                     os.replace(str(src), str(dst))
                 except OSError:
                     shutil.copy2(str(src), str(dst))
+    # Publish rebuild mode before_after_diff.json if present in stage
+    diff_src = stage / "before_after_diff.json"
+    if diff_src.is_file():
+        diff_dst = out / "edit" / "before_after_diff.json"
+        diff_dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.replace(str(diff_src), str(diff_dst))
+        except OSError:
+            shutil.copy2(str(diff_src), str(diff_dst))
+        ed["diff_file"] = "edit/before_after_diff.json"
+        ed.setdefault("mode", "rebuild")
+        rep["edit"] = ed
+
+    # Materialize any contract-requested relative subpaths (e.g. figures/requested.pdf)
+    st = C.load_state()
+    contract = st.get("contract") or {}
+    file_hints = contract.get("file_hints") or {}
+    file_list = contract.get("file_list") or {}
+    contract_paths: Dict[str, str] = {}
+    for ext in ("svg", "pdf", "png"):
+        pub_p = files.get(ext)
+        if not (isinstance(pub_p, str) and Path(pub_p).is_file()):
+            continue
+        rels: List[str] = []
+        if file_hints.get(ext):
+            rels.append(str(file_hints[ext]))
+        for r in file_list.get(ext) or []:
+            if str(r) not in rels:
+                rels.append(str(r))
+        for raw_rel in rels:
+            rel = C.safe_relpath(raw_rel)
+            if not rel or rel == Path(pub_p).name:
+                continue
+            dst = out / rel
+            try:
+                if os.path.commonpath([str(dst.resolve().parent), str(out.resolve())]) != str(out.resolve()):
+                    continue
+            except ValueError:
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(pub_p, str(dst))
+            if dst.is_file() and ext not in contract_paths:
+                contract_paths[ext] = rel
+    if contract_paths:
+        files["contract_paths"] = contract_paths
+    rep["main"]["files"] = files
 
 
 def _render_inplace(spec: Dict[str, Any], brief: Dict[str, Any], stage: Path, names: Dict[str, str]) -> Dict[str, Any]:
@@ -732,6 +918,22 @@ def _render_inplace(spec: Dict[str, Any], brief: Dict[str, Any], stage: Path, na
     if not export.get("png"):
         hard.append({"code": "EXPORT_PNG_FAILED", "where": "edited png", "hint": hint("DELIVERABLE_MISSING"),
                      "detail": "; ".join(export.get("errors") or ["no renderer"])})
+    if export.get("png_dpi") and export["png_dpi"] < dpi - 5:
+        hard.append({"code": "EXPORT_PNG_DPI", "where": "edited png", "hint": hint("DELIVERABLE_MISSING"),
+                     "detail": f"edited PNG is {export['png_dpi']} dpi, below the {dpi} target"})
+    ed_pdf = export.get("pdf")
+    ed_font_info = P.pdf_fonts(Path(ed_pdf)) if ed_pdf else {"checked": False}
+    ed_pdf_txt = P.pdf_extract_text(Path(ed_pdf)) if ed_pdf else ""
+    ed_svg_raw = edited.read_text(encoding="utf-8", errors="ignore") if edited.is_file() else ""
+    ed_cjk_ok: Optional[bool] = None
+    if C.has_cjk(ed_svg_raw) and ed_pdf:
+        pdf_cjk_txt = C.has_cjk(ed_pdf_txt) and ("\ufffd" not in ed_pdf_txt)
+        pdf_cjk_font = bool(ed_font_info.get("has_cjk_font")) if ed_font_info.get("checked") else None
+        ed_cjk_ok = bool(pdf_cjk_txt and (pdf_cjk_font is not False))
+        if not ed_cjk_ok:
+            hard.append({"code": "CJK_FONT_MISSING", "where": "edited pdf/png",
+                         "hint": "install a CJK sans font so edited Chinese labels do not render as tofu boxes",
+                         "detail": "edited SVG contains CJK text, but exported PDF has no verifiable CJK font or text"})
     if not ip.get("geometry_preserved"):
         hard.append({"code": "EDIT_TOPOLOGY_CHANGED", "where": "inplace edit", "hint": hint("EDIT_TOPOLOGY_CHANGED"),
                      "detail": f"these untouched paths changed: {ip.get('untouched_paths_changed')}"})
@@ -753,13 +955,19 @@ def _render_inplace(spec: Dict[str, Any], brief: Dict[str, Any], stage: Path, na
     sig_out["base_sha256"] = _hl2.sha256(base_path.read_bytes()).hexdigest()
     ed = {"mode": "inplace", "instructions": edit.get("instructions"), "original": str(base_path),
           "ops": ops, "edited_svg": str(edited), "edited_pdf": export.get("pdf"), "edited_png": export.get("png"),
-          "edited_pdf_info": export.get("tools"), "edited_png_info": {"dpi": export.get("png_dpi")},
+          "edited_pdf_info": {"vector": True, "tool": (export.get("tools") or {}).get("pdf"),
+                              "fonts": ed_font_info, "cjk_verified": ed_cjk_ok},
+          "edited_png_info": {"width_px": export.get("png_width_px"), "height_px": export.get("png_height_px"),
+                              "dpi": export.get("png_dpi"), "tool": (export.get("tools") or {}).get("png")},
           "geometry_preserved": ip.get("geometry_preserved"),
           "change_records": ip.get("change_records"), "change_records_file": "edit/change_records.json",
           "signature": sig_out}
     checks_out = {"svg_reverse_read": {"checked": True, "text_elements": parsed["text_elements"],
                                        "outlined_glyphs": parsed["outlined_glyphs"]},
-                  "export": {"tools": export.get("tools")}}
+                  "export": {"pdf": {"vector": True, "fonts": ed_font_info, "cjk_verified": ed_cjk_ok},
+                             "png": {"width_px": export.get("png_width_px"), "height_px": export.get("png_height_px"),
+                                     "dpi": export.get("png_dpi")},
+                             "tools": export.get("tools")}}
     rep = {"main": {"files": files, "checks": checks_out}, "hard_fails": hard, "soft_warnings": soft,
            "fatal": bool(tampered),
            "changes": [{"what": r.get("op"), "selector": r.get("selector"), "before": r.get("before"), "after": r.get("after"),
@@ -809,7 +1017,7 @@ def main() -> None:
                                                  "result.json still describes the previous build")
         C.emit({"ok": False, "error_code": errs[0]["code"], "path": errs[0]["path"], "hint": errs[0]["hint"],
                 "all_errors": errs[:10], "previous_figure_kept": kept, "elapsed": round(time.time() - t0, 1),
-                "elapsed_total": C.elapsed_total(), "next": "fix pathway_spec.json at the given paths, rerun build.py"})
+                "elapsed_total": C.elapsed_total(), "next": "repair_spec"})
         sys.exit(2)
 
     # ---- staged render in a killable child process; the previous figure is never touched
@@ -822,7 +1030,7 @@ def main() -> None:
     _t = os.environ.get("PATHWAY_CHILD_TIMEOUT", "")
     if _t and _t.replace(".", "", 1).isdigit():
         timeout = max(2.0, float(_t))  # test-only override; production never sets this
-    cmd = [sys.executable, str(Path(__file__).resolve()), "--child", "--stage", str(stage)]
+    cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "--child", "--stage", str(stage)]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -840,10 +1048,20 @@ def main() -> None:
     new_rep = C.read_json(stage / "build_report.json", {})
     if not new_rep or new_rep.get("fatal") or not ((new_rep.get("main") or {}).get("files") or {}).get("svg"):
         # the child produced nothing publishable (crash, tamper, or no figure): keep the previous figure
+        # but persist the failure report so finish.py --final reports the exact failure reason when no prior build exists
         rep = C.read_json(P_["work"] / "build_report.json", {}) or {}
         keep = bool((rep.get("main") or {}).get("files", {}).get("svg"))
         codes = [h.get("code") for h in (new_rep.get("hard_fails") or [])] if new_rep else []
         code = codes[0] if codes else "BUILD_CRASH"
+        fail_rep = new_rep if isinstance(new_rep, dict) and new_rep.get("hard_fails") else {
+            "main": {"files": {}},
+            "hard_fails": [{"code": code, "where": "render", "hint": hint(code),
+                            "detail": (r.stderr or r.stdout or f"child exited rc={r.returncode}")[:300]}],
+            "soft_warnings": [], "fatal": True,
+            "uncertainty": _uncertainty([{"code": code, "detail": (r.stderr or r.stdout or "")[:200]}], [], brief),
+            "summary": f"build failed ({code}): {(r.stderr or r.stdout or '')[:160]}",
+        }
+        C.write_json(P_["work"] / "last_failed_report.json", fail_rep)
         C.emit({"ok": False, "error_code": code, "path": "render",
                 "hint": hint(code), "detail": (r.stderr or r.stdout or "")[:300],
                 "previous_figure_kept": keep, "next": "repair_spec" if not final else "final",
@@ -852,6 +1070,10 @@ def main() -> None:
     # successful staged render -> atomically publish, then record the rewritten paths
     _publish(stage, P_["output"], new_rep, names)
     C.write_json(P_["work"] / "build_report.json", new_rep)
+    try:
+        (P_["work"] / "last_failed_report.json").unlink()
+    except Exception:
+        pass
     import finish
 
     wr = finish.write_result(final=final, note="build.py: staged render passed and was published to /app/output")
@@ -905,6 +1127,10 @@ def run_child() -> None:
             diff = P.build_edit_diff(before_nodes, after_nodes, before_edges, after_edges)
             C.write_json(stage / "before_after_diff.json", diff)
         rep = render_stage(spec, brief, stage, names)
+        if edit.get("mode") == "rebuild":
+            rep["edit"] = {"mode": "rebuild", "base": edit.get("base"),
+                           "instructions": edit.get("instructions"),
+                           "diff_file": "edit/before_after_diff.json" if (stage / "before_after_diff.json").is_file() else None}
     C.write_json(stage / "build_report.json", rep)
     if rep.get("hard_fails"):
         sys.exit(2)

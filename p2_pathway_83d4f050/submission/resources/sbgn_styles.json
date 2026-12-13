@@ -42,6 +42,8 @@
   "species_gene_case": {
     "human": "ALL-CAPS (IL6)", "mouse": "First-cap (Il6)", "rat": "First-cap (Il6)",
     "zebrafish": "lowercase (il6)", "fly": "First-cap (Il6)",
+    "yeast": "ALL-CAPS (CDC28 for S. cerevisiae; lowercase for S. pombe)",
+    "unknown_species": "keep source spelling verbatim (never silently alter case)",
     "rule": "gene symbols are italic; proteins upright; the source's spelling wins over any external convention."
   }
 }

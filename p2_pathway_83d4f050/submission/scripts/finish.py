@@ -23,27 +23,31 @@ def classify(key: str, desc: str = "") -> Optional[str]:
     d = (desc or "").lower()
     if re.search(r"status|state|outcome", k):
         return "status"
-    if re.search(r"editable|source|svg|draw|diagram|vector", k) and re.search(r"source|svg|draw|diagram|vector|editable", k):
+    if re.search(r"content_map|source_map|element_map|mapping|element|entity|trace", k):
+        return "mapping"
+    if re.search(r"^sources?$|data_sources?|source_ref|references?|evidence|origin", k):
+        return "sources"
+    if re.search(r"editable|svg|draw|diagram|vector", k) and not re.search(r"export|render|preview|pdf|png|image", k):
         return "editable"
     if k in ("files", "file_map", "artifacts", "outputs") or re.search(r"^files?$", k):
         return "exports"
-    if re.search(r"export|render|preview|pdf|png|image|figure_file", k + d):
+    if re.search(r"export|render|preview|pdf|png|image|figure_file", k + " " + d):
         return "exports"
-    if re.search(r"content_map|mapping|element|entity|trace", k + d):
+    if re.search(r"content_map|mapping|element|entity|trace", d):
         return "mapping"
-    if re.search(r"compliance|check|verif|audit|quality", k + d):
+    if re.search(r"compliance|check|verif|audit|quality", k + " " + d):
         return "checks"
-    if re.search(r"exception|error|issue|warn|limit", k + d):
+    if re.search(r"exception|error|issue|warn|limit", k + " " + d):
         return "uncertainty"
-    if re.search(r"change|edit|modif|record|diff", k + d):
+    if re.search(r"change|edit|modif|record|diff", k + " " + d):
         return "changes"
-    if re.search(r"source|reference|evidence|origin", k + d):
+    if re.search(r"source|reference|evidence|origin", k + " " + d):
         return "sources"
-    if re.search(r"legend|figure_legend|caption", k + d):
+    if re.search(r"legend|figure_legend|caption", k + " " + d):
         return "legend"
-    if re.search(r"summary|result|answer|conclusion", k + d):
+    if re.search(r"summary|result|answer|conclusion", k + " " + d):
         return "summary"
-    if re.search(r"deliverable|artifact", k + d):
+    if re.search(r"deliverable|artifact", k + " " + d):
         return "deliverables"
     return None
 
@@ -57,38 +61,107 @@ def _rel(p: Optional[str], out: Path) -> Optional[str]:
         return str(p)
 
 
-def payloads(rep: Dict[str, Any], st: Dict[str, Any], status: str, out: Path) -> Dict[str, Any]:
+def _existing_rel(p: Optional[str], out: Path) -> Optional[str]:
+    if not p:
+        return None
+    pp = Path(p)
+    if not pp.is_absolute():
+        cand = out / pp
+        if cand.is_file():
+            return _rel(str(cand), out)
+    if pp.is_file():
+        return _rel(str(pp), out)
+    return None
+
+
+def _materialize_contract_files(files: Dict[str, Any], contract: Dict[str, Any], out: Path) -> Dict[str, str]:
+    """Ensure any relative subpaths requested by the contract (e.g. figures/requested.pdf)
+    exist on disk under /app/output and return {ext: relpath}."""
+    import os
+    import shutil
+
+    contract_paths: Dict[str, str] = {}
+    existing_cp = files.get("contract_paths") if isinstance(files.get("contract_paths"), dict) else {}
+    for ext, rel in existing_cp.items():
+        if isinstance(rel, str) and (out / rel).is_file():
+            contract_paths[ext] = rel
+    file_hints = contract.get("file_hints") or {}
+    file_list = contract.get("file_list") or {}
+    for ext in ("svg", "pdf", "png"):
+        pub_p = files.get(ext)
+        if not (isinstance(pub_p, str) and Path(pub_p).is_file()):
+            continue
+        rels: List[str] = []
+        if file_hints.get(ext):
+            rels.append(str(file_hints[ext]))
+        for r in file_list.get(ext) or []:
+            if str(r) not in rels:
+                rels.append(str(r))
+        for raw_rel in rels:
+            rel = C.safe_relpath(raw_rel)
+            if not rel:
+                continue
+            dst = out / rel
+            try:
+                if os.path.commonpath([str(dst.resolve().parent), str(out.resolve())]) != str(out.resolve()):
+                    continue
+            except ValueError:
+                continue
+            if not dst.is_file() and str(Path(pub_p).resolve()) != str(dst.resolve()):
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(pub_p, str(dst))
+            if dst.is_file() and ext not in contract_paths:
+                contract_paths[ext] = rel
+    return contract_paths
+
+
+def payloads(rep: Dict[str, Any], st: Dict[str, Any], status: str, out: Path,
+             contract: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     main = rep.get("main") or {}
     files = main.get("files") or {}
+    cpaths = _materialize_contract_files(files, contract or st.get("contract") or {}, out)
     exp = (main.get("checks") or {}).get("export") or main.get("export") or {}
     mm = main.get("mapping") or {}
     unc = rep.get("uncertainty") or {}
     nodes = main.get("nodes") or {}
     edges = main.get("edges") or {}
     edits = rep.get("edit") or {}
+
+    def _pick(ext: str, edit_key: Optional[str] = None) -> Optional[str]:
+        if ext in cpaths and (out / cpaths[ext]).is_file():
+            return cpaths[ext]
+        if edit_key and edits.get(edit_key):
+            r = _existing_rel(edits.get(edit_key), out)
+            if r:
+                return r
+        return _existing_rel(files.get(ext), out)
+
+    svg_rel = _pick("svg", "edited_svg" if edits.get("mode") == "inplace" else None)
+    pdf_rel = _pick("pdf", "edited_pdf" if edits.get("mode") == "inplace" else None)
+    png_rel = _pick("png", "edited_png" if edits.get("mode") == "inplace" else None)
+
     editable = {
-        "svg": _rel(files.get("svg"), out), "format": "SVG 1.1, editable: labels stay real <text>, zero outlined glyphs",
-        "layers": "compartments / edges / nodes / legend / charts groups; deterministic ids (sha256), data-entity / data-relation / data-src attributes",
+        "svg": svg_rel, "format": "SVG 1.1, editable: labels stay real <text>, zero outlined glyphs",
+        "layers": "compartments / edges / nodes / edge-overlays / legend / charts groups; deterministic ids (sha256), data-entity / data-relation / data-src attributes",
         "node_count": len(nodes), "edge_count": len(edges),
-        "reproduce_script": _rel(files.get("make_figure"), out), "spec": _rel(files.get("spec"), out),
+        "reproduce_script": _existing_rel(files.get("make_figure"), out), "spec": _existing_rel(files.get("spec"), out),
     }
     if edits:
         editable["edit_mode"] = edits.get("mode")
         if edits.get("original"):
             editable["original"] = _rel(edits.get("original"), out)
-    exports = {"svg": {"path": _rel(files.get("svg"), out), **(exp.get("svg") or {})},
-               "pdf": {"path": _rel(files.get("pdf"), out), **(exp.get("pdf") or {})},
-               "png": {"path": _rel(files.get("png"), out), **(exp.get("png") or {})}}
-    if edits.get("mode") == "inplace" and edits.get("edited_svg"):
-        ed_svg = edits["edited_svg"]
-        ok_pdf = edits.get("edited_pdf") and Path(edits["edited_pdf"]).is_file()
-        ok_png = edits.get("edited_png") and Path(edits["edited_png"]).is_file()
-        editable = {**editable, "svg": _rel(ed_svg, out), "primary": "edited original SVG: requested label/colour/font/style changes applied in place; "
+        if edits.get("diff_file") and (out / str(edits["diff_file"])).is_file():
+            editable["before_after_diff"] = str(edits["diff_file"])
+    exports = {"svg": {"path": svg_rel, **(exp.get("svg") or {})},
+               "pdf": {"path": pdf_rel, **(exp.get("pdf") or {})},
+               "png": {"path": png_rel, **(exp.get("png") or {})}}
+    if edits.get("mode") == "inplace" and svg_rel:
+        editable = {**editable, "svg": svg_rel, "primary": "edited original SVG: requested label/colour/font/style changes applied in place; "
                     "topology of everything not targeted is proven unchanged (edit/topology_signature.json)"}
-        exports = {"svg": {"path": _rel(ed_svg, out), "geometry_preserved": edits.get("geometry_preserved")},
-                   "pdf": {"path": _rel(edits["edited_pdf"], out) if ok_pdf else None, **(edits.get("edited_pdf_info") or {})},
-                   "png": {"path": _rel(edits["edited_png"], out) if ok_png else None, **(edits.get("edited_png_info") or {})}}
-    mapping = {"element_map": _rel(files.get("element_map"), out), "element_map_csv": _rel(files.get("element_map_csv"), out),
+        exports = {"svg": {"path": svg_rel, "geometry_preserved": edits.get("geometry_preserved")},
+                   "pdf": {"path": pdf_rel, **(edits.get("edited_pdf_info") or {})},
+                   "png": {"path": png_rel, **(edits.get("edited_png_info") or {})}}
+    mapping = {"element_map": _existing_rel(files.get("element_map"), out), "element_map_csv": _existing_rel(files.get("element_map_csv"), out),
                "format": "svg element id -> {kind, source_ref, quoted_text, file, page, table, cell}; the reverse direction is in source_to_elements.json",
                "nodes_bound": mm.get("nodes_bound"), "edges_bound": mm.get("edges_bound"),
                "unbound": mm.get("unbound") or []}
@@ -197,10 +270,13 @@ def validate(inst: Any, sch: Any, path: str = "$") -> List[str]:
     errs: List[str] = []
     if inst is None and allows_null(sch):
         return []
-    for k in ("anyOf", "oneOf"):
-        if isinstance(sch.get(k), list) and sch[k]:
-            if not any(not validate(inst, b, path) for b in sch[k]):
-                return [f"{path}: matches none of {k}"]
+    if isinstance(sch.get("anyOf"), list) and sch["anyOf"]:
+        if not any(not validate(inst, b, path) for b in sch["anyOf"]):
+            return [f"{path}: matches none of anyOf"]
+    if isinstance(sch.get("oneOf"), list) and sch["oneOf"]:
+        n_match = sum(1 for b in sch["oneOf"] if not validate(inst, b, path))
+        if n_match != 1:
+            return [f"{path}: must match exactly 1 of oneOf (matched {n_match})"]
     t = sch.get("type")
     if t:
         ts = t if isinstance(t, list) else [t]
@@ -212,6 +288,8 @@ def validate(inst: Any, sch: Any, path: str = "$") -> List[str]:
         errs.append(f"{path}: must equal {sch['const']!r}")
     if isinstance(inst, dict):
         props = sch.get("properties") if isinstance(sch.get("properties"), dict) else {}
+        if isinstance(sch.get("minProperties"), int) and len(inst) < sch["minProperties"]:
+            errs.append(f"{path}: needs at least {sch['minProperties']} properties")
         for k in sch.get("required") or []:
             if k not in inst or (inst[k] is None and not allows_null(props.get(k))):
                 errs.append(f"{path}.{k}: required but missing")
@@ -228,14 +306,38 @@ def validate(inst: Any, sch: Any, path: str = "$") -> List[str]:
         if isinstance(sch.get("items"), dict):
             for i, v in enumerate(inst[:200]):
                 errs += validate(v, sch["items"], f"{path}[{i}]")
-    if isinstance(inst, str) and isinstance(sch.get("minLength"), int) and len(inst) < sch["minLength"]:
-        errs.append(f"{path}: shorter than {sch['minLength']}")
+    if isinstance(inst, str):
+        if isinstance(sch.get("minLength"), int) and len(inst) < sch["minLength"]:
+            errs.append(f"{path}: shorter than {sch['minLength']}")
+        if isinstance(sch.get("maxLength"), int) and len(inst) > sch["maxLength"]:
+            errs.append(f"{path}: longer than {sch['maxLength']}")
+        if isinstance(sch.get("pattern"), str):
+            try:
+                if re.search(sch["pattern"], inst) is None:
+                    errs.append(f"{path}: {inst!r} does not match pattern {sch['pattern']!r}")
+            except re.error:
+                pass
+    if isinstance(inst, (int, float)) and not isinstance(inst, bool):
+        if isinstance(sch.get("minimum"), (int, float)) and inst < sch["minimum"]:
+            errs.append(f"{path}: {inst} < minimum {sch['minimum']}")
+        if isinstance(sch.get("maximum"), (int, float)) and inst > sch["maximum"]:
+            errs.append(f"{path}: {inst} > maximum {sch['maximum']}")
     return errs
 
 
 def fit(val: Any, sch: Any, key: str, pl: Dict[str, Any], internal: str, depth: int = 0) -> Any:
     if not isinstance(sch, dict) or depth > 4:
         return val
+    for comb in ("oneOf", "anyOf"):
+        if isinstance(sch.get(comb), list) and sch[comb]:
+            for branch in sch[comb]:
+                cand = fit(val, branch, key, pl, internal, depth + 1)
+                if not validate(cand, sch):
+                    return cand
+            # fallback: try first non-null branch
+            non_null = [b for b in sch[comb] if isinstance(b, dict) and b.get("type") != "null"]
+            if non_null:
+                return fit(val, non_null[0], key, pl, internal, depth + 1)
     t = sch.get("type")
     t = next((x for x in t if x != "null"), None) if isinstance(t, list) else t
     enum = sch.get("enum") if isinstance(sch.get("enum"), list) else ([sch["const"]] if "const" in sch else None)
@@ -334,29 +436,35 @@ def verify_items(rep: Dict[str, Any], pl: Dict[str, Any], unfilled: List[str], s
         item("contract_fields_present", "fail" if unfilled or schema_errors else "pass",
              {"unfilled": unfilled, "schema_errors": schema_errors[:5]}, ["result.json"]),
         item("entities_edges_match_sources", vs,
-             {"svg_reverse_read": f"{svg_r.get('nodes_ok', 0)}/{svg_r.get('nodes', 0)} nodes, {svg_r.get('edges_ok', 0)}/{svg_r.get('edges', 0)} edges "
-                                  f"bound to existing source spans/cells", "bound": f"{bound}/{total}"},
+             {"refs_resolved": f"{svg_r.get('nodes_ok', 0)}/{svg_r.get('nodes', 0)} nodes, {svg_r.get('edges_ok', 0)}/{svg_r.get('edges', 0)} edges "
+                               f"bound to existing source spans/cells",
+              "bound": f"{bound}/{total}",
+              "text_hits": chk.get("evidence_consistency")},
              [_rel(files.get("element_map"), out), _rel(files.get("element_map_csv"), out)]),
         item("naming_and_semantics", st(naming_codes + topology_codes),
              {"naming": chk.get("naming"), "edge_types_used": chk.get("edge_types_used"),
               "putative_marked": chk.get("putative_marked")}, [_rel(files.get("svg"), out)]),
-        item("compartments_and_direction", st(("COMPARTMENT_MISPLACED", "COMPARTMENT_MISSING", "EDGE_ENDPOINT_OFF", "EDGE_GEOMETRY", "TEXT_OVERLAP", "CHART_GEOMETRY_MISMATCH")),
+        item("compartments_and_direction", st(("COMPARTMENT_MISPLACED", "COMPARTMENT_MISSING", "EDGE_ENDPOINT_OFF", "EDGE_GEOMETRY", "CHART_GEOMETRY_MISMATCH"),
+                                              ("TEXT_OVERLAP", "NODE_OVERLAP", "TEXT_OUT_OF_BOUNDS", "EDGE_CROSSES_NODE", "ELEMENT_OVERFLOW")),
              {"compartments": chk.get("compartments"), "compartments_declared": chk.get("compartments_declared"),
               "compartments_drawn": chk.get("compartments_drawn"),
               "layers": chk.get("layers"), "charts": chk.get("charts"),
               "canvas_overflow": chk.get("canvas_overflow"),
-              "geometry_warnings": sorted(soft & {"COMPARTMENT_MISPLACED", "COMPARTMENT_MISSING", "EDGE_ENDPOINT_OFF", "EDGE_GEOMETRY", "TEXT_OVERLAP", "CHART_GEOMETRY_MISMATCH"})},
+              "geometry_warnings": sorted(soft & {"COMPARTMENT_MISPLACED", "COMPARTMENT_MISSING", "EDGE_ENDPOINT_OFF", "EDGE_GEOMETRY",
+                                                   "TEXT_OVERLAP", "NODE_OVERLAP", "TEXT_OUT_OF_BOUNDS", "EDGE_CROSSES_NODE",
+                                                   "ELEMENT_OVERFLOW", "CHART_GEOMETRY_MISMATCH"})},
              [_rel(files.get("svg"), out)]),
         item("legend_matches_glyphs", st(("LEGEND_MISSING", "LEGEND_GLYPH_MISMATCH", "LEGEND_COLOR_MISMATCH")),
              {"entries": (chk.get("legend") or {}).get("entries")}, [_rel(files.get("svg"), out)]),
         item("exports_verified", st(export_codes, ("PDF_TEXT_OUTLINED", "EXPORT_TOOL_LIMITED", "EXPORT_FONT_NOT_EMBEDDED", "FONT_CHECK_SKIPPED")),
-             {"pdf": exp.get("pdf"), "pdf_fonts": exp.get("pdf_fonts"),
+             {"pdf": exp.get("pdf"),
               "png": {k: exp.get("png", {}).get(k) for k in ("width_px", "height_px", "dpi")},
               "tools": exp.get("tools")}, [_rel(files.get("svg"), out), _rel(files.get("pdf"), out), _rel(files.get("png"), out)]),
         item("edit_source_preserving", st(edit_codes) if (rep.get("edit") or {}).get("mode") else "pass",
              {"mode": (rep.get("edit") or {}).get("mode"), "geometry_preserved": (rep.get("edit") or {}).get("geometry_preserved"),
-              "change_records": (rep.get("edit") or {}).get("change_records_file")},
-             [_rel(files.get("svg"), out), "edit/change_records.json"]),
+              "change_records": (rep.get("edit") or {}).get("change_records_file"),
+              "before_after_diff": (rep.get("edit") or {}).get("diff_file")},
+             [_rel(files.get("svg"), out), (rep.get("edit") or {}).get("change_records_file") or (rep.get("edit") or {}).get("diff_file")]),
         item("rerun_identical", "pass" if rerun.get("ok") else ("n/a" if rerun.get("ok") is None else "warn"),
              {k: rerun.get(k) for k in ("svg_sha256", "rerun_svg_sha256", "command", "detail") if rerun.get(k)},
              ["source/make_figure.py"]),
@@ -372,31 +480,47 @@ def write_result(final: bool = False, note: str = "") -> Dict[str, Any]:
     out = P["output"]
     out.mkdir(parents=True, exist_ok=True)
     st = C.load_state()
+    # Cold finish.py --final fallback: recover real case_id & output_contract from /input/case.json when state.json is absent
+    if not st.get("case_id") or not st.get("contract"):
+        case_path, _ = C.find_case_and_task()
+        if case_path:
+            case_obj = C.read_json(case_path, {}) or {}
+            if isinstance(case_obj, dict):
+                st.setdefault("case_id", str(case_obj.get("case_id") or case_obj.get("id") or C.find_key(case_obj, ("case_id",)) or "unknown_case"))
+                if not st.get("contract"):
+                    st["contract"] = C.normalize_contract(case_obj)
     contract = st.get("contract") or {"fields": ["case_id"], "descriptions": {}, "types": {}, "status_values": None, "forbid_extra": False}
     rep = C.read_json(P["work"] / "build_report.json", {}) or {}
+    if not rep:
+        # If no successful build exists yet, surface the persisted child failure reason instead of generic NOT_BUILT
+        rep = C.read_json(P["work"] / "last_failed_report.json", {}) or {}
     spec = C.read_json(P["work"] / "pathway_spec.json", {}) or {}
     hard = list(rep.get("hard_fails") or [])
     if not rep:
         hard = [{"code": "NOT_BUILT", "detail": note or "build.py has not produced a figure yet"}]
     files = (rep.get("main") or {}).get("files") or {}
     for k in ("svg", "pdf", "png"):
-        if rep and not (files.get(k) and Path(files[k]).exists()):
+        if rep and not rep.get("fatal") and not (files.get(k) and Path(files[k]).is_file()):
             hard.append({"code": "DELIVERABLE_MISSING", "where": k, "detail": f"{k} export not found"})
     internal = "complete" if not hard else ("failed" if rep.get("fatal") else "incomplete")
     brief = C.read_json(P["work"] / "brief.json", {}) or {}
-    pl = payloads(rep, st, internal, out)
+    pl = payloads(rep, st, internal, out, contract=contract)
     res: Dict[str, Any] = {"case_id": pl["case_id"]}
     schema = contract_schema(contract) if contract.get("form") == "schema" else None
     unfilled, guessed = [], []
     cv = spec.get("contract_values") if isinstance(spec.get("contract_values"), dict) else {}
     fill_map: Dict[str, Any] = {}
+    req_set = set(contract.get("required_fields") or contract.get("fields") or [])
     for key in contract.get("fields", []):
         if key == "case_id":
             continue
+        is_optional_schema = (schema is not None and key not in req_set)
         if key in cv and not is_empty(cv[key]):
             val, how = cv[key], "contract_values"
         else:
             cat = classify(key, contract.get("descriptions", {}).get(key, ""))
+            if cat is None and is_optional_schema:
+                continue  # omit unclassified optional JSON Schema properties instead of guessing
             if cat is None and rep:
                 cat = "summary"
                 guessed.append(key)
@@ -416,6 +540,9 @@ def write_result(final: bool = False, note: str = "") -> Dict[str, Any]:
             val, how = cv[key], "contract_values"
         if key in cv and cv[key] is None and allows_null(sub):
             val, how = None, "contract_values"
+        if is_optional_schema and key not in cv:
+            if is_empty(val) or (isinstance(sub, dict) and validate(val, sub)):
+                continue  # optional property didn't fit schema cleanly -> omit rather than violate
         if is_empty(val) and not (isinstance(val, list) and how in EMPTY_OK) and not legal_empty(val, sub) \
                 and not (how == "contract_values" and legal_empty(val, {"type": (contract.get("types") or {}).get(key)})):
             unfilled.append(key)

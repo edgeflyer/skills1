@@ -6,7 +6,7 @@
 
 ## 1. Entity naming (do not skip)
 
-- **Gene vs protein**: genes are *italic* and follow species case - human *IL6*, mouse *Il6*; proteins are upright IL-6/IL6. Never mix.
+- **Gene vs protein**: genes are *italic* and follow species case - human *IL6*, mouse *Il6*, budding yeast *CDC28*, zebrafish *il6* (unknown species keeps source spelling verbatim); proteins are upright IL-6/IL6. Never mix.
 - **RNA**: italic (e.g. *Il6* mRNA). **Complex**: upright, subunits listed (IL-6/IL-6R/GP130). **Compound**: upright chemical name.
 - **Modified states are explicit nodes** (p-STAT3, Ub-p53) with `"modified": "phosphorylated"`; do not silently use the same node id for modified and unmodified forms.
 - **The source spelling wins**: if the paper writes an entity differently, keep the paper's spelling and note it, never "correct" it silently.
@@ -29,7 +29,7 @@
 ## 4. Legend and data encoding
 
 - Every edge type actually used has a legend row with the same glyph; colours and line styles in the legend match the drawing.
-- Expression/score colour scales state their unit, min and max, and each coloured element carries data-src with its cell.
+- Expression/score colour scales and chart axes state their unit ONLY when present in the source paper/table; if the CSV/table omits units, label as `"Expression (units unspecified)"` or the exact column header — NEVER invent units such as `mRNA log2FC`. Each coloured element and chart mark carries `data-src` with its cell.
 
 ## 5. Honesty
 
@@ -38,9 +38,9 @@
 
 ## 6. In-place edit ops (detail)
 
-- `relabel`: `{"op":"relabel","selector":{"text":"old label"},"text":"new label"}` (selector keys: `tag`, `id`, `text`, `stroke`, `fill`, `font_size`, `attrs`; text matches EXACTLY - use `{"text":"STAT3","text_match":"contains"}` for substrings, so "IL6" never hits "IL6R").
-- `recolor`: `{"op":"recolor","selector":{"stroke":"#000000"},"stroke":"#0072B2","fill":"#E6F2F9"}`.
+- `relabel`: `{"op":"relabel","selector":{"text":"old label"},"text":"new label"}` (handles split `<tspan>` labels automatically; selector keys: `tag`, `id`, `text`, `stroke`, `fill`, `font_size`, `attrs`; text matches EXACTLY - use `{"text":"STAT3","text_match":"contains"}` for substrings, so "IL6" never hits "IL6R").
+- `recolor`: `{"op":"recolor","selector":{"stroke":"#000000"},"stroke":"#0072B2","fill":"#E6F2F9"}` (updates both XML attributes and inline `style="..."` CSS properties).
 - `font`: `{"op":"font","selector":{"tag":"text"},"family":"Arial","size":"11"}`.
 - `style`: `{"op":"style","selector":{"id":"legend-box"},"props":{"stroke-width":"1.2"}}`.
-- `delete`: `{"op":"delete","selector":{"text":"deprecated label"}}`; `set_attr`: generic attribute write.
-- The script proves geometry_preserved by comparing before/after topology signatures of every element not touched by an op; selectors that match nothing are a hard fail (EDIT_OP_NO_MATCH). Moving nodes / deleting edges / changing glyphs requires mode=rebuild.
+- `delete`: `{"op":"delete","selector":{"text":"deprecated label"}}` (non-structural annotations only; deleting edges/shapes requires `mode=rebuild`); `set_attr`: generic non-topology attribute write.
+- The script proves `geometry_preserved` by comparing structural before/after topology signatures of every untouched element and explicitly intercepting `<g transform>`, `marker-end`, and geometry mutations; selectors that match nothing hard-fail (`EDIT_OP_NO_MATCH`). Moving nodes / deleting edges / changing glyphs requires `mode=rebuild`.

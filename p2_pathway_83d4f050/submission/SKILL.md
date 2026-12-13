@@ -1,95 +1,104 @@
 ---
 name: source-bound-pathway
-description: Draw or edit biological mechanism/pathway diagrams from paper text and tables, where every node, edge and colour mark is bound to a source span (p3-s04) or cell (S1!B4). Deterministic editable SVG with SBGN glyphs, compartments, gene/protein naming, vector PDF + >=300 DPI PNG, read-back checks, in-place edits with topology-invariance signature, result.json for any output_contract form. Use for 生物机制图、信号通路图、通路图编辑.
+description: Draw or edit publication-grade biological mechanism/pathway diagrams from paper text and tables, binding every node, edge, and data mark to a verified source span (p3-s04) or cell (S1!B4). Deterministic editable SVG with SBGN glyphs, zero-overlap compartments, obstacle-avoiding routing, vector PDF + >=300 DPI PNG, read-back checks, source-preserving SVG edits, and contract-compliant result.json. Use for 生物机制图、信号通路图、通路图编辑.
 ---
 
 # Source-bound pathway
 
-You make the scientific decisions (entities / relations / compartments / legend / edits); scripts do the rest. Never compute statistics or copy numbers into the spec (cite refs), never open PNG/PDF, write matplotlib, edit result.json, or invent sources; keep uncertain relations as putative. Do not read scripts/ source; on errors read build's hints.
+You make the scientific decisions (entities, relations, compartments, legend, charts, edits); the CLI scripts handle layout, deterministic SVG rendering, vector PDF / >=300 DPI PNG export, independent SVG/font/DPI read-back checks, and `result.json` assembly. Never invent sources, numbers, or units absent from the input, never write matplotlib, and never hand-edit `result.json`. Do not read `scripts/*.py`; act on the JSON hints printed by the CLI.
 
-## When to use / Inputs / Outputs
+## Workflow (4–6 commands)
 
-- Use for: mechanism/pathway diagrams from papers; expression colour encoding; editing an existing SVG (edited original = primary deliverable); data charts.
-- Input: `/input/case.json`, `task.md`, `artifacts/figure-workorder.json`, PDFs, tables, SVGs.
-- Output (`/app/output`): `<name>.svg/.pdf/.png`, `element_map.json/.csv`, `verification.json`, `source/`, `edit/` when editing, `result.json`.
-
-## Workflow
-
-1. Prepare (writes an incomplete result.json skeleton first, then reads everything):
+1. **Prepare** (writes an honest `incomplete` `result.json` skeleton first, then inventories `/input`):
 
 ```bash
 S=/skills/weekly-skill/scripts; [ -f "$S/prepare.py" ] || S=$(dirname "$(ls /skills/*/scripts/prepare.py 2>/dev/null | head -1)"); python3 "$S/prepare.py"
 ```
 
-   prepare prints task.md, workorder, the contract's exact keys, span ids (`paper_0e0980f5:p3-s04`; short `p3-s04` OK if unique), table ids with headers (cite `S1!B4:B9`), SVG labels/colours, fonts, renderers.
-2. Write `/app/work/pathway_spec.json` (format below). `source` cites only prepare's span ids / cells / verbatim text; same-named files use relative paths.
-3. Build and verify:
+   Prints `task.md`, `figure-workorder.json`, exact `output_contract` fields/enums/file hints, span IDs (`paper_0e0980f5:p3-s04`; short `p3-s04` if unique; full catalog in `/app/work/spans/catalog.jsonl`), table IDs + headers (`S1!B2`, `S1!B2:C5`), SVG labels/colours, fonts, and exporters.
+2. **Write `/app/work/pathway_spec.json`** citing only verified span IDs, `task:<line>`, cells, or verbatim quotes. Read `resources/pathway_checklist.md` first.
+3. **Build, export & verify**:
 
 ```bash
 python3 "${S:-/skills/weekly-skill/scripts}/build.py"
 ```
 
-   Last JSON line: `status`, `hard_fails` (each with `where` + `hint`), `next`: `done` = stop; `repair_spec` = fix per hint, rerun at most 2x (a rejected spec / timeout / crash never touches the previous figure); `repair_contract` = add `contract_values`, run finish.py; `final` = stop (`python3 "$S/finish.py" --final`).
+4. **Act on the final JSON line's `next` field**:
+   - `"done"` -> stop; deliverables and `result.json` are complete.
+   - `"repair_spec"` -> fix the reported `where`/`hint`, rerun `build.py` (at most 2x; failed runs never touch the previous good figure).
+   - `"repair_contract"` -> fill `pathway_spec.json -> contract_values`, run `python3 "$S/finish.py"` (seconds, no re-render).
+   - `"final"` -> run `python3 "$S/finish.py" --final` and stop.
 
-## pathway_spec.json format (complete example)
+## Minimal spec examples
+
+### New diagram + putative edge + encoding + chart
 
 ```json
 {
-"figure": {"name": "il6_fig03", "width_mm": 190, "height_mm": 130, "dpi": 300},
-"compartments": [
-{"id": "ec", "label": "Extracellular", "zone": "extracellular"},
-{"id": "pm", "label": "Plasma membrane", "zone": "membrane"},
-{"id": "cy", "label": "Cytoplasm", "zone": "cytoplasm"},
-{"id": "nu", "label": "Nucleus", "zone": "nucleus"}
-],
-"nodes": [
-{"id": "IL6", "label": "IL-6", "kind": "protein", "compartment": "ec", "source": "p3-s04"},
-{"id": "IL6R", "label": "IL-6R", "kind": "receptor", "compartment": "pm", "source": "p3-s05"},
-{"id": "STAT3", "label": "STAT3", "kind": "protein", "compartment": "cy", "source": "p3-s07"},
-{"id": "pSTAT3", "label": "p-STAT3", "kind": "protein", "modified": "phosphorylated", "compartment": "cy", "source": "p3-s07"},
-{"id": "Socs3", "label": "Socs3", "kind": "gene", "species": "mouse", "compartment": "nu", "source": "p3-s09"}
-],
-"edges": [
-{"id": "e1", "from": "IL6", "to": "IL6R", "type": "bind", "source": "p3-s05"},
-{"id": "e2", "from": "IL6R", "to": "STAT3", "type": "activate", "source": "p3-s07"},
-{"id": "e3", "from": "STAT3", "to": "pSTAT3", "type": "phosphorylate", "source": "p3-s07"},
-{"id": "e4", "from": "pSTAT3", "to": "Socs3", "type": "express", "source": "p3-s09"},
-{"id": "e5", "from": "Socs3", "to": "IL6R", "type": "inhibit", "source": "p3-s10"}
-]
+  "figure": {"name": "il6_fig03", "title": "IL-6/JAK1/STAT3 signalling", "width_mm": 190, "height_mm": 165, "dpi": 300},
+  "compartments": [
+    {"id": "ec", "label": "Extracellular", "zone": "extracellular"},
+    {"id": "pm", "label": "Plasma membrane", "zone": "membrane"},
+    {"id": "cy", "label": "Cytoplasm", "zone": "cytoplasm"},
+    {"id": "nu", "label": "Nucleus", "zone": "nucleus", "double_membrane": true}
+  ],
+  "nodes": [
+    {"id": "IL6", "label": "IL-6", "kind": "ligand", "compartment": "ec", "source": "p1-s01"},
+    {"id": "IL6R", "label": "IL-6R", "kind": "receptor", "compartment": "pm", "source": "p1-s02"},
+    {"id": "JAK1", "label": "JAK1", "kind": "kinase", "compartment": "cy", "source": "p1-s03"},
+    {"id": "pSTAT3", "label": "p-STAT3", "kind": "protein", "modified": "phosphorylated", "compartment": "cy", "source": "p1-s04"},
+    {"id": "Socs3", "label": "Socs3", "kind": "gene", "species": "mouse", "compartment": "nu", "source": "p1-s05"},
+    {"id": "SOCS3", "label": "SOCS3", "kind": "protein", "compartment": "cy", "source": "p1-s06"}
+  ],
+  "edges": [
+    {"id": "e1", "from": "IL6", "to": "IL6R", "type": "bind", "source": "p1-s02"},
+    {"id": "e2", "from": "IL6R", "to": "JAK1", "type": "activate", "source": "p1-s03"},
+    {"id": "e3", "from": "JAK1", "to": "pSTAT3", "type": "phosphorylate", "source": "p1-s04"},
+    {"id": "e4", "from": "pSTAT3", "to": "Socs3", "type": "express", "source": "p1-s05"},
+    {"id": "e5", "from": "SOCS3", "to": "JAK1", "type": "inhibit", "effect": "feedback", "source": "p1-s06"},
+    {"id": "e6", "from": "pSTAT3", "to": "SOCS3", "type": "activate", "certainty": "putative", "source": "p1-s07"}
+  ],
+  "encoding": {"node_fill": {"cells": {"Socs3": "S1!B3"}, "scale": {"label": "Expression (units unspecified)", "colors": ["#2166AC", "#FFFFFF", "#B2182B"], "vmin": -4, "vmax": 4}}},
+  "charts": [{"id": "expr_bar", "type": "bar", "x_mm": 6, "width_mm": 96, "height_mm": 44, "x_label": "Gene", "y_label": "Expression (units unspecified)",
+              "series": [{"name": "WT", "color": "#0072B2", "data": {"Il6": "S1!B2", "Socs3": "S1!B3"}},
+                         {"name": "KO", "color": "#D55E00", "data": {"Il6": "S1!C2", "Socs3": "S1!C3"}}]}]
 }
 ```
 
-## Spec rules (details in resources/pathway_checklist.md - read it before writing the spec)
+### Source-preserving in-place SVG edit (edited original = primary deliverable)
 
-- **Entities**: `kind` in protein / gene / rna / complex / compound / cell / receptor / ligand / kinase / phosphatase / transcription_factor / unspecified. genes/rna italic; genes with `species` get species case (human *IL6*, mouse *Il6*), recorded in changes; proteins upright. `modified` adds a P/Ub badge. Receptors sit in the membrane.
-- **Relations**: `type` in activate (filled arrow) / inhibit (flat T-bar) / phosphorylate (P circle) / dephosphorylate / ubiquitinate (Ub circle) / bind (plain line) / translocate (dashed arrow) / recruit (open arrow) / catalyze / express (open circle) / putative (dashed + ?).
-- **Uncertainty**: may/suggest/correlate/possibly or direction unstated -> `"certainty": "putative"` (dashed + ?). Never a definite arrow for a correlation.
-- **Compartments**: zones extracellular / membrane / cytoplasm / organelle / nucleus, stacked top to bottom; nuclear envelope: `double_membrane`.
-- **Source binding**: `source` required on nodes and edges; only span ids (`p3-s04`), `task:<line>`, cells (`S1!B4`, `S1!B4:B9`) or verbatim quotes; fabricated refs hard-fail.
-- **Data encoding**: `encoding.node_fill` maps cell values onto a blues/reds scale (legend states low->high); `charts`: bar/dot/line/heatmap (examples/example_spec.json); every mark carries data-src; the axis auto-fits the data (ymin/ymax only narrow or state the range); bar heights are read back and checked.
-- **Editing a supplied SVG**: top-level `"edit": {"base": "file.svg", "mode": "inplace", "instructions": "task text", "ops": [...]}`. inplace = primary deliverable: edited original + topology-invariance signature; ops relabel / recolor / font / style / delete / set_attr; selectors match tag / id / stroke / fill / font_size / attrs, text matches EXACTLY (`"text_match": "contains"` for substrings). Topology changes: `"mode": "rebuild"` + nodes/edges, optional `"before"` -> before_after_diff.json.
+```json
+{
+  "figure": {"name": "edited_figure", "width_mm": 160, "height_mm": 90, "dpi": 300},
+  "edit": {
+    "mode": "inplace", "base": "supplied.svg", "instructions": "Recolor A and rename C",
+    "ops": [
+      {"op": "recolor", "selector": {"tag": "rect", "stroke": "#000000"}, "fill": "#FFCCCC", "stroke": "#B2182B"},
+      {"op": "relabel", "selector": {"tag": "text", "text": "C"}, "text": "C (renamed)"}
+    ]
+  }
+}
+```
 
+Topology edits (add/remove nodes/edges, swap arrows): use `"mode": "rebuild"` with `nodes`/`edges` + optional `"before"` -> `edit/before_after_diff.json`.
 
-## Validation
+## Rules
 
-`verification.json`: 9 checks, each pass / warn / fail with evidence - contract & schema; SVG re-read vs spec/sources; naming and edge types; compartments, arrows, chart-bar reconciliation, bounds; legend vs glyphs; PDF vector + fonts, PNG dpi; inplace topology signature; source/ rerun hash. `case_status` complete only with zero hard fails.
+- **Entities**: `kind` in `protein`, `gene`, `rna`, `complex`, `compound`, `cell`, `receptor`, `ligand`, `kinase`, `phosphatase`, `transcription_factor`, `unspecified`. Genes/RNA italic (human *IL6*, mouse/rat *Il6*, yeast *CDC28*, zebrafish *il6*; unknown species keeps spelling). `modified` adds an offset P/Ub/Ac/Me badge.
+- **Relations**: `activate` (filled arrow), `inhibit` (T-bar), `phosphorylate` (circle+P), `dephosphorylate`, `ubiquitinate` (circle+Ub), `bind` (plain line), `translocate` (dashed arrow), `recruit` (open arrow), `catalyze`/`express` (open circle), `putative` (dashed+`?`). Uncertain claims MUST set `"certainty":"putative"` (unified across SVG, legend, `element_map`).
+- **Compartments**: `zone` in `extracellular`, `membrane`, `cytoplasm`, `organelle`, `nucleus`.
+- **Source & unit honesty**: `source` required on every node/edge; missing cells skipped (never `0.0`); NEVER invent units absent from CSV/paper (use `"Expression (units unspecified)"` or exact column headers).
+- **Edit ops**: `relabel` (`<tspan>`-safe), `recolor` (XML + inline `style`), `font`, `style`, `set_attr`, `delete` (non-structural labels only). Exact text match by default (`"text_match":"contains"` for substring).
 
-## Failure modes
+## Failure codes (`verification.json` checks 9 invariants)
 
-| Symptom (code) | Action |
+| Code | Action |
 |---|---|
-| SPEC_JSON / SPEC_SHAPE | fix JSON; figure.name required; width_mm/height_mm 40-600; node ids unique |
-| EDGE_TYPE_INVALID / EDGE_ENDPOINT_MISSING / NODE_KIND_INVALID | use the type list; from/to = node ids |
-| SOURCE_REF_NOT_FOUND / CELL_REF_OUT_OF_RANGE | cite an id/cell prepare actually printed; empty or unresolvable sources are rejected |
-| COMPARTMENT_UNKNOWN / COMPARTMENT_MISSING | declare it in compartments[]; every declared compartment must be drawn |
-| CHART_GEOMETRY_MISMATCH | bar/dot heights are read back and compared with the values; fix data refs or axis limits |
-| EDIT_BASE_NOT_FOUND / EDIT_OP_NO_MATCH / EDIT_TOPOLOGY_CHANGED / EDIT_BASE_CHANGED | base under /input; selectors from prepare's labels/colours; topology changes need rebuild |
-| CONTRACT_FIELD_UNFILLED / CONTRACT_SCHEMA_VIOLATION | add contract_values, run finish.py |
-| EXPORT_PDF/PNG_FAILED, EXPORT_PNG_DPI, BUILD_TIMEOUT/CRASH | previous figure kept; degrade honestly into runtime_failure; simplify spec or finish --final |
-| TEXT_OVERLAP / EDGE_ENDPOINT_OFF / GENE_SPECIES_MISMATCH (soft) | figure still delivered; noted in soft_warnings |
-
-Any `{"ok":false,...}`: non-zero exit, fix per the hint, rerun.
-
-## Budget
-
-900 s / 64 requests; aim 6-10 calls: prepare 1, spec 1, build 1-3, finish 0-1. staging render -> checks -> atomic publish; deadline 870 s.
+| `SPEC_JSON` / `SPEC_SHAPE` | Fix JSON; require `figure.name`, `width_mm`/`height_mm` 40–600, unique `nodes[].id` |
+| `EDGE_TYPE_INVALID` / `EDGE_ENDPOINT_MISSING` / `NODE_KIND_INVALID` | Use valid types/kinds; `from`/`to` in `nodes[].id` |
+| `SOURCE_REF_NOT_FOUND` | Cite exact span ID, `task:<line>`, cell ref, or verbatim quote from `prepare.py` |
+| `COMPARTMENT_UNKNOWN` / `COMPARTMENT_MISSING` | Declare compartment in `compartments[]` or use canonical zone |
+| `CHART_GEOMETRY_MISMATCH` | Verify chart cell refs and `ymin`/`ymax` |
+| `EDIT_*` | Fix base/selector; topology changes require `mode="rebuild"` |
+| `CJK_FONT_MISSING` / `EXPORT_*` / `BUILD_TIMEOUT` | Previous figure kept; simplify or run `finish.py --final` |
+| `CONTRACT_FIELD_UNFILLED` / `CONTRACT_SCHEMA_VIOLATION` | Fill `contract_values`, run `finish.py` |

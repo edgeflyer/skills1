@@ -232,6 +232,7 @@ def normalize_contract(case: Dict[str, Any]) -> Dict[str, Any]:
             raw = [s.strip() for s in re.split(r"[,;\n]", raw) if s.strip()]
 
     fields: List[str] = []
+    required_fields: List[str] = []
     desc: Dict[str, str] = {}
     types: Dict[str, Any] = {}
     enums: Dict[str, List[Any]] = {}
@@ -256,6 +257,10 @@ def normalize_contract(case: Dict[str, Any]) -> Dict[str, Any]:
             forbid_extra = True
         props = sch.get("properties") if isinstance(sch.get("properties"), dict) else {}
         req = sch.get("required") if isinstance(sch.get("required"), list) else []
+        for k in req:
+            ks = str(k)
+            if ks not in required_fields:
+                required_fields.append(ks)
         for k in list(req) + list(props.keys()):
             if str(k) not in fields:
                 fields.append(str(k))
@@ -271,7 +276,8 @@ def normalize_contract(case: Dict[str, Any]) -> Dict[str, Any]:
                 types[str(k)] = t
             if isinstance(spec.get("enum"), list):
                 enums[str(k)] = spec["enum"]
-                if str(k).lower() in ("status", "case_status", "run_status", "state"):
+                if str(k) == status_key or str(k).lower() in ("status", "case_status", "run_status", "state") \
+                        or re.search(r"(?:^|_)(?:status|state)$", str(k), re.I):
                     status_key = str(k)
                     status_values = [str(x) for x in spec["enum"]]
             if "const" in spec:
@@ -297,6 +303,12 @@ def normalize_contract(case: Dict[str, Any]) -> Dict[str, Any]:
                         types[nm] = item["type"]
                 note_file(item.get("path") or item.get("filename"))
     elif isinstance(raw, dict):
+        if isinstance(raw.get("status_key"), str) and raw["status_key"].strip():
+            status_key = raw["status_key"].strip()
+        if isinstance(raw.get("status_values"), list):
+            status_values = [str(x) for x in raw["status_values"]]
+        if raw.get("forbid_extra_fields") is True:
+            forbid_extra = True
         inner = raw.get("result_json") or raw.get("result_schema") or raw.get("schema")
         if isinstance(inner, dict) and (inner.get("properties") or inner.get("required")):
             form = "schema"
@@ -311,10 +323,6 @@ def normalize_contract(case: Dict[str, Any]) -> Dict[str, Any]:
                     nm = x if isinstance(x, str) else (x.get("name") if isinstance(x, dict) else None)
                     if nm and nm not in fields:
                         fields.append(str(nm))
-        if isinstance(raw.get("status_values"), list):
-            status_values = [str(x) for x in raw["status_values"]]
-        if raw.get("forbid_extra_fields") is True:
-            forbid_extra = True
         if form != "schema":
             form = "dict"
             for k, v in raw.items():
@@ -331,16 +339,25 @@ def normalize_contract(case: Dict[str, Any]) -> Dict[str, Any]:
                         desc[ks] = v["description"]
                     if v.get("type"):
                         types[ks] = v["type"]
-                    note_file(v.get("filename") or v.get("path") or v.get("default"))
+                    if isinstance(v.get("enum"), list):
+                        enums[ks] = v["enum"]
+                        if ks.lower() in ("status", "case_status", "run_status", "state") or ks == status_key:
+                            status_key = ks
+                            status_values = [str(x) for x in v["enum"]]
+                    if "const" in v:
+                        enums[ks] = [v["const"]]
+                    note_file(v.get("filename") or v.get("path") or v.get("default") or v.get("const"))
                 elif isinstance(v, list):
                     enums[ks] = v
-                    if ks.lower() in ("status", "status_values", "allowed_status"):
+                    if ks.lower() in ("status", "status_values", "allowed_status", "case_status", "run_status", "state") or ks == status_key:
+                        status_key = ks
                         status_values = [str(x) for x in v]
         for k, v in raw.items():
             if isinstance(v, str):
                 note_file(v)
     for _, s in iter_strings(raw):
-        for m in re.finditer(r"((?:[\w\-.]+/)*[\w\-.]+\.(svg|pdf|png|tiff?))\b", s, re.I):
+        s_clean = s.replace(r"\.", ".")
+        for m in re.finditer(r"((?:[\w\-.]+/)*[\w\-.]+\.(svg|pdf|png|tiff?))\b", s_clean, re.I):
             note_file(m.group(1))
     if "case_id" not in fields:
         fields.insert(0, "case_id")
@@ -357,6 +374,7 @@ def normalize_contract(case: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "form": form,
         "fields": list(dict.fromkeys(fields)),
+        "required_fields": list(dict.fromkeys(required_fields)) if form == "schema" else list(dict.fromkeys(fields)),
         "descriptions": desc,
         "types": types,
         "enums": enums,
@@ -381,27 +399,49 @@ def safe_relpath(val: str) -> str:
 
 
 def map_status(internal: str, allowed: Optional[List[str]]) -> str:
-    """Map complete|incomplete|failed into the contract's own vocabulary, never upgrading."""
+    """Map complete|incomplete|failed into the contract's own vocabulary, never upgrading
+    failures to success and never mapping success to a failure label."""
     if not allowed:
         return internal
     if internal in allowed:
         return internal
     syn = {
-        "complete": ["complete", "completed", "success", "succeeded", "ok", "done", "pass", "passed"],
-        "incomplete": ["incomplete", "partial", "partially_complete", "needs_review", "in_progress"],
-        "failed": ["failed", "failure", "error", "blocked", "incomplete", "partial"],
+        "complete": ["complete", "completed", "success", "succeeded", "successfully_delivered",
+                     "delivered", "ok", "done", "pass", "passed", "valid"],
+        "incomplete": ["incomplete", "partial", "partially_complete", "needs_review", "in_progress", "pending"],
+        "failed": ["failed", "failure", "error", "blocked", "aborted", "rejected", "incomplete", "partial"],
     }
+    fail_tokens = ("fail", "error", "err", "block", "incomp", "partial", "abort", "reject", "invalid", "miss", "unsuccess")
+    succ_tokens = ("complete", "success", "deliver", "ok", "done", "pass", "valid", "ready", "finish", "accept")
+
+    def _looks_fail(s: str) -> bool:
+        sl = s.lower()
+        return any(tok in sl for tok in fail_tokens)
+
+    def _looks_succ(s: str) -> bool:
+        sl = s.lower()
+        return any(tok in sl for tok in succ_tokens) and not _looks_fail(sl)
+
     lower = {a.lower(): a for a in allowed}
     for cand in syn.get(internal, []):
         if cand in lower:
             return lower[cand]
-    success = set(syn["complete"])
-    if internal != "complete":
+    if internal == "complete":
         for a in allowed:
-            if a.lower() not in success:
+            if _looks_succ(a):
                 return a
-        return internal  # vocabulary has only success words: never claim success
-    return allowed[0]
+        for a in allowed:
+            if not _looks_fail(a):
+                return a
+        return internal  # vocabulary only contains failure labels: never map success to failure
+    # non-complete: never upgrade to a success label
+    for a in allowed:
+        if _looks_fail(a):
+            return a
+    for a in allowed:
+        if not _looks_succ(a):
+            return a
+    return internal  # vocabulary has only success words: never claim success
 
 
 # --------------------------------------------------------------------------- PDF text & spans
@@ -539,8 +579,10 @@ def read_xlsx(path: Path) -> List[Dict[str, Any]]:
         for rel in rels:
             if rel.get("Id") == rid:
                 target = rel.get("Target", "")
-        if target and not target.startswith("xl/"):
-            target = "xl/" + target
+        if target:
+            target = target.lstrip("/")
+            if not target.startswith("xl/"):
+                target = "xl/" + target
         if target and target in z.namelist():
             sr = ET.fromstring(z.read(target))
             rows = sr.find(f"{{{NS}}}sheetData")
@@ -559,7 +601,11 @@ def read_xlsx(path: Path) -> List[Dict[str, Any]]:
                     rn = int(m.group(2)) - 1
                     v = c.find(f"{{{NS}}}v")
                     raw: Any = None
-                    if v is not None:
+                    if c.get("t") == "inlineStr":
+                        is_el = c.find(f"{{{NS}}}is")
+                        if is_el is not None:
+                            raw = "".join(t.text or "" for t in is_el.iter(f"{{{NS}}}t"))
+                    elif v is not None:
                         if c.get("t") == "s":
                             raw = shared[int(v.text)] if int(v.text) < len(shared) else v.text
                         elif c.get("t") == "b":
@@ -578,13 +624,14 @@ def read_xlsx(path: Path) -> List[Dict[str, Any]]:
 
 
 def read_delimited(path: Path, delim: str) -> Dict[str, Any]:
+    import csv
+
     rows = []
-    with path.open("r", encoding="utf-8", errors="replace", newline="") as f:
-        for line in f:
-            line = line.rstrip("\r\n")
-            if not line.strip():
+    with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as f:
+        for row in csv.reader(f, delimiter=delim):
+            if not any(c.strip() for c in row):
                 continue
-            rows.append([c.strip() for c in line.split(delim)])
+            rows.append([c.strip() for c in row])
     cells: Dict[str, Dict[str, Any]] = {}
     for r, row in enumerate(rows):
         for c, v in enumerate(row):
@@ -635,22 +682,87 @@ def load_tables(files: List[Path], work: Path) -> List[Dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------- fonts & text
-def probe_fonts() -> Dict[str, str]:
+CJK_FONT_PRIORITY = (
+    "Noto Sans CJK SC", "Noto Sans SC", "Noto Sans CJK",
+    "PingFang SC", "Heiti SC",
+    "WenQuanYi Micro Hei", "WenQuanYi Zen Hei",
+    "Source Han Sans SC", "Source Han Sans CN", "Source Han Sans",
+    "Microsoft YaHei", "Hiragino Sans GB", "SimHei", "SimSun", "AR PL",
+)
+SANS_FONT_PRIORITY = (
+    "Arial", "Helvetica Neue", "Helvetica", "DejaVu Sans", "Liberation Sans", "Noto Sans",
+)
+SERIF_FONT_PRIORITY = (
+    "DejaVu Serif", "Times New Roman", "Liberation Serif", "Georgia",
+)
+
+
+def _pick_font_by_priority(families: List[str], priority: Tuple[str, ...], substr: bool = False) -> Optional[str]:
+    clean = [f for f in families if f and not f.startswith(".")]
+    by_low = {f.lower(): f for f in clean}
+    for want in priority:
+        if want.lower() in by_low:
+            return by_low[want.lower()]
+    if substr:
+        for want in priority:
+            wl = want.lower()
+            matches = [f for f in clean if wl in f.lower()]
+            if matches:
+                # prefer shortest / base family name (e.g. "Hiragino Sans GB" over "... W6")
+                matches.sort(key=lambda s: (len(s), s))
+                return matches[0]
+    return None
+
+
+def probe_fonts() -> Dict[str, Any]:
     fc = which("fc-list")
     sans = cjk = serif = None
+    cjk_available: List[str] = []
     if fc:
         code, out, _ = run([fc, ":", "family"], timeout=20)
         families = set()
         for line in (out or "").splitlines():
-            families.update(f.strip() for f in line.split(",") if f.strip())
+            for f in line.split(","):
+                f = f.strip()
+                if f and not f.startswith("."):
+                    families.add(f)
         fl = sorted(families)
-        cjk_cand = [f for f in fl if any(k in f for k in ("Noto Sans CJK", "Noto Sans SC", "Source Han", "WenQuanYi", "PingFang", "Hiragino", "Microsoft YaHei", "SimSun", "AR PL"))]
-        sans_cand = [f for f in fl if f in ("DejaVu Sans", "Arial", "Helvetica", "Liberation Sans", "Noto Sans")]
-        serif_cand = [f for f in fl if f in ("DejaVu Serif", "Times New Roman", "Liberation Serif")]
-        cjk = cjk_cand[0] if cjk_cand else None
-        sans = sans_cand[0] if sans_cand else (fl[0] if fl else None)
-        serif = serif_cand[0] if serif_cand else None
-    return {"sans": sans or "DejaVu Sans", "serif": serif or "DejaVu Serif", "cjk_sans": cjk}
+        cjk = _pick_font_by_priority(fl, CJK_FONT_PRIORITY, substr=True)
+        for want in CJK_FONT_PRIORITY:
+            hit = _pick_font_by_priority(fl, (want,), substr=True)
+            if hit and hit not in cjk_available:
+                cjk_available.append(hit)
+        sans = _pick_font_by_priority(fl, SANS_FONT_PRIORITY, substr=False) or (fl[0] if fl else None)
+        serif = _pick_font_by_priority(fl, SERIF_FONT_PRIORITY, substr=False)
+    # On macOS, PingFang SC / Heiti SC are native Simplified Chinese fonts (avoid Japanese HiraginoSans bold fallback)
+    if platform.system() == "Darwin":
+        if "Heiti SC" in cjk_available:
+            cjk = "Heiti SC"
+        if Path("/System/Library/Fonts/PingFang.ttc").exists() or "Heiti SC" in cjk_available:
+            if "PingFang SC" not in cjk_available:
+                cjk_available.insert(0, "PingFang SC")
+            if not cjk:
+                cjk = "PingFang SC"
+    sans_final = sans or "DejaVu Sans"
+    serif_final = serif or "DejaVu Serif"
+    cjk_chain: List[str] = []
+    for f in ([cjk] if cjk else []) + cjk_available + ["Noto Sans CJK SC", "Noto Sans SC", "PingFang SC",
+                                                        "Heiti SC", "WenQuanYi Micro Hei", "Source Han Sans SC",
+                                                        "Microsoft YaHei", "Hiragino Sans GB", sans_final, "sans-serif"]:
+        if f and f not in cjk_chain:
+            cjk_chain.append(f)
+    sans_chain: List[str] = []
+    for f in [sans_final, "Arial", "Helvetica Neue", "Helvetica", "DejaVu Sans", "Liberation Sans", "sans-serif"]:
+        if f and f not in sans_chain:
+            sans_chain.append(f)
+    return {
+        "sans": sans_final,
+        "serif": serif_final,
+        "cjk_sans": cjk,
+        "sans_stack": ", ".join(sans_chain),
+        "cjk_stack": ", ".join(cjk_chain),
+        "cjk_available": cjk_available[:8],
+    }
 
 
 def has_cjk(s: str) -> bool:

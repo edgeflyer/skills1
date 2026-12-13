@@ -23,26 +23,33 @@ examples/run_demo.py               offline demo (no harness): renders + re-reads
 ## Key properties
 
 - **Deterministic editable SVG** (pure stdlib, real `<text>`, zero outlined glyphs): sha256-stable
-  ids, `data-entity` / `data-relation` / `data-src` attributes, `element_map.json/.csv` both directions.
+  ids, zero-overlap compartment packing, obstacle-avoiding rounded-corner edge routing, top-layer
+  glyph/PTM overlays, `data-entity` / `data-relation` / `data-src` attributes, bidirectional
+  `element_map.json/.csv` + `source_to_elements.json`.
 - **SBGN endpoint semantics**: activate = solid filled arrow; inhibit = flat T-bar; phosphorylate /
-  ubiquitinate = P / Ub circle; bind = plain undirected line; translocate = dashed arrow; putative =
-  dashed + "?". Compartments stacked extracellular -> membrane -> cytoplasm -> organelle -> nucleus.
-- **Source-bound**: span/cell refs resolved against prepare's catalog; fabricated refs hard-fail
-  (`SOURCE_REF_NOT_FOUND`) and are never invented; gene vs protein naming (human *IL6*, mouse *Il6*).
-- **Real exports**: vector PDF + >=300 DPI PNG through whatever renderer the container has
-  (chromium / soffice / cairosvg / rsvg / inkscape / fitz, hard timeouts) with a PIL fallback for PNG.
-- **Edit mode**: in-place edits of a supplied SVG (even without ids) with a topology-invariance
-  signature; a base file changed since the last verified edit is intercepted (`EDIT_BASE_CHANGED`);
-  rebuild mode writes `before_after_diff.json`.
+  ubiquitinate = P / Ub circle; bind = plain undirected line; translocate = dashed arrow;
+  catalyze / express = open circle; putative = dashed + "?". Compartments stacked extracellular ->
+  membrane (bilayer) -> cytoplasm -> organelle -> nucleus (double envelope).
+- **Source-bound & unit-honest**: span/cell refs resolved against prepare's catalog plus span text-hit
+  consistency check; fabricated refs hard-fail (`SOURCE_REF_NOT_FOUND`); missing cells are skipped
+  explicitly (never `0.0`); species-aware gene vs protein naming (human *IL6*, mouse *Il6*, yeast
+  *CDC28*, unknown species verbatim).
+- **Real exports & CJK safety**: tight-bounded vector PDF + >=300 DPI PNG through available container
+  renderers (chromium / fitz / cairosvg / rsvg / inkscape / soffice, hard timeouts) with macOS/Linux
+  CJK font fallback chains and post-export CJK font/text verification (`CJK_FONT_MISSING`).
+- **Edit mode**: in-place edits of third-party ID-less SVGs (`<tspan>` split text, inline CSS
+  `style="..."`, non-structural label `delete`) with structural multiset topology invariance and
+  explicit `<g transform>` / `marker-end` guards; base-file tamper interception (`EDIT_BASE_CHANGED`);
+  rebuild mode publishes `edit/before_after_diff.json`.
 - **Honest failure handling**: previous good output is never touched by a rejected spec, timeout or
-  crash; hard fails carry `where` + copyable hints; uncertainty is classified into
-  material_missing / undeterminable / runtime_failure.
-- **Contract support**: `output_contract` as list / dict / strict JSON Schema (nested
-  `additionalProperties:false`, relative subpaths, no-status schemas never self-insert, success-only
-  enums are never faked).
+  crash; persisted `last_failed_report.json` surfaces real errors to `finish.py --final` (even on cold
+  runs without `state.json`).
+- **Contract support**: `output_contract` as list / dict / strict JSON Schema (`pattern`, `oneOf`,
+  nested `additionalProperties:false`, `status_key`, dict enums, materialized relative subpaths such as
+  `figures/requested.pdf`, non-upgrading and non-downgrading `map_status`).
 
 ## Verification
 
-`work/tests/run_tests.py` runs the real scripts end-to-end in 5 isolated cases (77 checks):
-classic build, in-place edit + 4 tamper interceptions, CJK + adversarial inputs, 4 contract forms,
-timeout/crash preservation. `submission/examples/run_demo.py` renders the example offline.
+`work/tests/run_tests.py` (5 classic cases, 88 checks) and `work/tests/run_adversarial.py` (4 adversarial
+groups, 45 checks) exercise all scripts end-to-end (`133/133` passing). `submission/examples/run_demo.py`
+renders and verifies the example spec offline.
