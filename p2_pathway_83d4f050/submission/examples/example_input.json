@@ -1,0 +1,7 @@
+{
+  "case_id": "SYN-FIGURE",
+  "kind": "public-synthetic-interface-only",
+  "note": "[EXAMPLE ONLY] interface shape of the official public example input; the hidden fixed cases supply the same keys plus real sources and a figure workorder.",
+  "output_contract": ["case_id", "status", "editable_source", "export_artifact", "content_map", "compliance_checks", "exceptions"],
+  "runtime_files": "Actual source plus artifacts/figure-workorder.json and data when relevant; hidden fixed papers are not exposed to Skill authors."
+}

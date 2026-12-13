@@ -1,0 +1,47 @@
+{
+  "palette_okabe_ito": {
+    "blue": "#0072B2", "orange": "#E69F00", "green": "#009E73", "red": "#D55E00",
+    "purple": "#CC79A7", "yellow": "#F0E442", "cyan": "#56B4E9", "grey": "#999999",
+    "note": "Okabe-Ito colourblind-safe palette; also distinguishable in greyscale."
+  },
+  "compartment_fill": {
+    "extracellular": "#F2F6FA", "membrane": "#FDF3E3", "cytoplasm": "#F7F9F4",
+    "organelle": "#F4F0F8", "nucleus": "#EDF2F7", "default": "#FBFBFB"
+  },
+  "compartment_zones": ["extracellular", "membrane", "cytoplasm", "organelle", "nucleus"],
+  "node_kinds": {
+    "protein":   {"shape": "rounded rect", "stroke": "#5A6B7B", "label_style": "upright"},
+    "gene":      {"shape": "rounded rect", "stroke": "#333333", "label_style": "italic, species case (human ALL-CAPS, mouse First-cap)"},
+    "rna":       {"shape": "rounded rect", "stroke": "#333333", "label_style": "italic (e.g. Il6 mRNA)"},
+    "complex":   {"shape": "rounded rect, double border", "label_style": "upright, subunits listed"},
+    "compound":  {"shape": "ellipse", "label_style": "upright"},
+    "cell":      {"shape": "ellipse", "label_style": "upright"},
+    "receptor":  {"shape": "rounded rect spanning the membrane band", "label_style": "upright"},
+    "unspecified": {"shape": "rounded rect, dashed border", "label_style": "upright"}
+  },
+  "modified_badges": {
+    "phosphorylated": {"tag": "P",  "meaning": "phosphate group added"},
+    "ubiquitinated":  {"tag": "Ub", "meaning": "ubiquitin chain attached"},
+    "acetylated":     {"tag": "Ac", "meaning": "acetyl group added"},
+    "methylated":     {"tag": "Me", "meaning": "methyl group added"}
+  },
+  "edge_types": {
+    "activate":       {"glyph": "filled arrow",       "line": "solid",  "verbs": ["activate", "stimulate", "promote", "induce", "enhance", "up-regulate", "trigger", "促进", "激活", "增强", "上调", "诱导"]},
+    "inhibit":        {"glyph": "flat T-bar",         "line": "solid",  "verbs": ["inhibit", "suppress", "block", "repress", "down-regulate", "antagonize", "抑制", "阻断", "下调", "拮抗"]},
+    "phosphorylate":  {"glyph": "filled circle + P",  "line": "solid",  "verbs": ["phosphorylate", "磷酸化"]},
+    "dephosphorylate":{"glyph": "filled circle + P",  "line": "solid",  "verbs": ["dephosphorylate", "去磷酸化"]},
+    "ubiquitinate":   {"glyph": "filled circle + Ub", "line": "solid",  "verbs": ["ubiquitinate", "ubiquitylate", "泛素化"]},
+    "bind":           {"glyph": "plain line",         "line": "solid",  "verbs": ["bind", "interact", "associate", "form complex", "dimerize", "结合", "相互作用", "形成复合物"]},
+    "translocate":    {"glyph": "dashed arrow",       "line": "dashed", "verbs": ["translocate", "transport", "shuttle", "translocation", "转运", "转位", "入核"]},
+    "recruit":        {"glyph": "open arrow",         "line": "solid",  "verbs": ["recruit", "募集", "招募"]},
+    "catalyze":       {"glyph": "open circle",        "line": "solid",  "verbs": ["catalyze", "cleave", "process", "剪切", "催化"]},
+    "express":        {"glyph": "open circle",        "line": "solid",  "verbs": ["express", "transcribe", "encode", "表达", "转录"]},
+    "putative":       {"glyph": "dashed line + ?",    "line": "dashed", "verbs": ["putative", "unknown", "may", "suggest", "correlate", "可能", "未知", "提示", "相关性"]}
+  },
+  "certainty_rule": "relations described with may/suggest/correlate/possibly, or whose direction is unstated, MUST use certainty=putative (dashed + ?); a definite arrow is never drawn for an uncertain relation.",
+  "species_gene_case": {
+    "human": "ALL-CAPS (IL6)", "mouse": "First-cap (Il6)", "rat": "First-cap (Il6)",
+    "zebrafish": "lowercase (il6)", "fly": "First-cap (Il6)",
+    "rule": "gene symbols are italic; proteins upright; the source's spelling wins over any external convention."
+  }
+}

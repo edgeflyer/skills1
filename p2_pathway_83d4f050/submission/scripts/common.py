@@ -1,0 +1,726 @@
+#!/usr/bin/env python3
+"""Shared utilities: paths, state, honest result plumbing, output_contract
+normalisation (dict / list / JSON Schema), PDF spans, table cells, fonts.
+
+Every pathway script imports this. Pure standard library.
+"""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import time
+import unicodedata
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+sys.dont_write_bytecode = True
+
+SOFT_DEADLINE_S = 870.0   # the case budget is 900 s; stop spending at 870
+EXPORT_TOOL_TIMEOUT_S = 60.0
+
+
+# --------------------------------------------------------------------------- paths & state
+def paths() -> Dict[str, Path]:
+    env = os.environ
+    d = {
+        "input": Path(env.get("PATHWAY_INPUT_DIR", "/app/input")),
+        "work": Path(env.get("PATHWAY_WORK_DIR", "/app/work")),
+        "output": Path(env.get("PATHWAY_OUTPUT_DIR", "/app/output")),
+        "skill": Path(__file__).resolve().parent.parent,
+    }
+    d["work"].mkdir(parents=True, exist_ok=True)
+    d["output"].mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def state_path() -> Path:
+    return paths()["work"] / "state.json"
+
+
+def load_state() -> Dict[str, Any]:
+    try:
+        return json.loads(state_path().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_state(st: Dict[str, Any]) -> None:
+    write_json(state_path(), st)
+
+
+def elapsed_total() -> float:
+    st = load_state()
+    t0 = st.get("t0")
+    return time.time() - float(t0) if t0 else 0.0
+
+
+def fault(name: str) -> None:
+    """Test-only fault injection, enabled exclusively via the PATHWAY_FAULT env var.
+
+    PATHWAY_FAULT=hang -> time.sleep(86400); PATHWAY_FAULT=crash -> RuntimeError.
+    Never set in production runs; used by the regression suite to prove the
+    child-process timeout isolation and the previous-figure preservation path.
+    """
+    mode = os.environ.get("PATHWAY_FAULT", "").strip()
+    if not mode:
+        return
+    if mode == "hang" and name in ("render", "child_render"):
+        time.sleep(86400)
+    if mode == "crash" and name == "crash":
+        raise RuntimeError("injected crash (PATHWAY_FAULT)")
+
+
+def remaining_s() -> float:
+    return SOFT_DEADLINE_S - elapsed_total()
+
+
+def now_str() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+# --------------------------------------------------------------------------- files & processes
+def write_json(path: Path, obj: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2, default=_json_default) + "\n", encoding="utf-8")
+    os.replace(str(tmp), str(path))
+
+
+def _json_default(o: Any) -> Any:
+    if isinstance(o, Path):
+        return str(o)
+    return str(o)
+
+
+def read_json(path: Path, default: Any = None) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return default
+
+
+def sha256_file(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def sha8(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+
+
+def which(name: str) -> Optional[str]:
+    cand = shutil.which(name) or shutil.which(name, path="/usr/bin:/usr/local/bin:/opt/homebrew/bin:/snap/bin")
+    if cand:
+        return cand
+    for p in (f"/Applications/LibreOffice.app/Contents/MacOS/{name}",):
+        if Path(p).is_file():
+            return p
+    return None
+
+
+def run(cmd: List[str], timeout: float = 60.0, env: Optional[Dict[str, str]] = None) -> Tuple[int, str, str]:
+    """Run with a hard timeout; returns (returncode, stdout, stderr)."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+        return p.returncode, p.stdout or "", p.stderr or ""
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or b"")
+        err = (e.stderr or b"") + f"\n[timeout after {timeout}s]".encode()
+        return 124, out.decode("utf-8", "ignore"), err.decode("utf-8", "ignore")
+    except FileNotFoundError as e:
+        return 127, "", f"command not found: {e}"
+    except Exception as e:
+        return 1, "", f"{type(e).__name__}: {e}"
+
+
+def emit(payload: Dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def fail(error_code: str, hint: str, path: str = "", exit_code: int = 2, **extra: Any) -> None:
+    emit({"ok": False, "error_code": error_code, "path": path, "hint": hint, **extra})
+    sys.exit(exit_code)
+
+
+def find_case_and_task() -> Tuple[Optional[Path], Optional[Path]]:
+    p = paths()
+    case_cands = [p["input"] / "case.json", Path("/input/case.json"), Path("case.json")]
+    task_cands = [p["input"] / "task.md", Path("/app/task.md"), Path("/input/task.md"), Path("task.md")]
+    case = next((c for c in case_cands if c.is_file()), None)
+    if case is None and p["input"].is_dir():
+        found = sorted(p["input"].rglob("case.json"), key=lambda f: (len(f.parts), str(f)))
+        case = found[0] if found else None
+    if case is not None:
+        task_cands = [case.parent / "task.md", case.parent / "TASK.md"] + task_cands
+    task = next((c for c in task_cands if c.is_file()), None)
+    return case, task
+
+
+def iter_strings(obj: Any, prefix: str = "") -> Iterable[Tuple[str, str]]:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from iter_strings(v, f"{prefix}.{k}" if prefix else str(k))
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            yield from iter_strings(v, f"{prefix}[{i}]")
+    elif isinstance(obj, str):
+        yield prefix, obj
+
+
+def find_key(obj: Any, names: Tuple[str, ...]) -> Any:
+    low = {n.lower() for n in names}
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if str(k).lower() in low:
+                return v
+        for v in obj.values():
+            r = find_key(v, names)
+            if r is not None:
+                return r
+    elif isinstance(obj, list):
+        for v in obj:
+            r = find_key(v, names)
+            if r is not None:
+                return r
+    return None
+
+
+def rel_input(f: Path, inp: Optional[Path] = None) -> str:
+    inp = inp or paths()["input"]
+    try:
+        return str(f.resolve().relative_to(inp.resolve()))
+    except Exception:
+        return f.name
+
+
+# --------------------------------------------------------------------------- output contract
+_META_KEYS = {
+    "required_fields", "required", "fields", "properties", "additionalProperties", "type",
+    "$schema", "title", "description", "status_values", "status_key", "forbid_extra_fields",
+    "definitions", "$defs", "result_json", "result_schema", "$id", "examples",
+}
+_FILE_RE = re.compile(r"\.(svg|pdf|png|tif|tiff|jpg|jpeg|eps|pptx|json|csv|xlsx|py|md|txt)$", re.I)
+
+
+def normalize_contract(case: Dict[str, Any]) -> Dict[str, Any]:
+    """Return {form, fields, descriptions, types, enums, status_key, status_values,
+    forbid_extra, file_hints, raw} for dict-of-descriptions, list of names or JSON Schema."""
+    raw = None
+    for k in ("output_contract", "outputContract", "contract", "expected_outputs", "deliverables"):
+        if isinstance(case, dict) and k in case:
+            raw = case[k]
+            break
+    if raw is None:
+        raw = find_key(case, ("output_contract", "outputContract"))
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            raw = [s.strip() for s in re.split(r"[,;\n]", raw) if s.strip()]
+
+    fields: List[str] = []
+    desc: Dict[str, str] = {}
+    types: Dict[str, Any] = {}
+    enums: Dict[str, List[Any]] = {}
+    status_values: Optional[List[str]] = None
+    status_key = "status"
+    forbid_extra = False
+    file_hints: Dict[str, str] = {}
+    form = "none"
+    file_list: Dict[str, List[str]] = {}
+
+    def note_file(val: Any) -> None:
+        if isinstance(val, str) and _FILE_RE.search(val.strip()):
+            ext = _FILE_RE.search(val.strip()).group(1).lower()
+            rel = safe_relpath(val.strip())
+            file_hints.setdefault(ext, rel)
+            if rel not in file_list.setdefault(ext, []):
+                file_list[ext].append(rel)
+
+    def take_schema(sch: Dict[str, Any]) -> None:
+        nonlocal forbid_extra, status_values, status_key
+        if sch.get("additionalProperties") is False:
+            forbid_extra = True
+        props = sch.get("properties") if isinstance(sch.get("properties"), dict) else {}
+        req = sch.get("required") if isinstance(sch.get("required"), list) else []
+        for k in list(req) + list(props.keys()):
+            if str(k) not in fields:
+                fields.append(str(k))
+        for k, spec in props.items():
+            if not isinstance(spec, dict):
+                continue
+            if isinstance(spec.get("description"), str):
+                desc[str(k)] = spec["description"]
+            t = spec.get("type")
+            if isinstance(t, list):
+                t = next((x for x in t if x != "null"), t[0] if t else None)
+            if t:
+                types[str(k)] = t
+            if isinstance(spec.get("enum"), list):
+                enums[str(k)] = spec["enum"]
+                if str(k).lower() in ("status", "case_status", "run_status", "state"):
+                    status_key = str(k)
+                    status_values = [str(x) for x in spec["enum"]]
+            if "const" in spec:
+                enums[str(k)] = [spec["const"]]
+            note_file(spec.get("default"))
+            note_file(spec.get("const"))
+
+    if isinstance(raw, list):
+        form = "list"
+        for item in raw:
+            if isinstance(item, str):
+                s = item.strip()
+                if s:
+                    fields.append(s)
+                    note_file(s)
+            elif isinstance(item, dict):
+                nm = item.get("name") or item.get("field") or item.get("key")
+                if isinstance(nm, str):
+                    fields.append(nm)
+                    if isinstance(item.get("description"), str):
+                        desc[nm] = item["description"]
+                    if item.get("type"):
+                        types[nm] = item["type"]
+                note_file(item.get("path") or item.get("filename"))
+    elif isinstance(raw, dict):
+        inner = raw.get("result_json") or raw.get("result_schema") or raw.get("schema")
+        if isinstance(inner, dict) and (inner.get("properties") or inner.get("required")):
+            form = "schema"
+            take_schema(inner)
+        if raw.get("properties") or (raw.get("type") == "object" and "required" in raw):
+            form = "schema"
+            take_schema(raw)
+        for rk in ("required_fields", "fields"):
+            if isinstance(raw.get(rk), list):
+                form = "schema" if form == "schema" else "dict"
+                for x in raw[rk]:
+                    nm = x if isinstance(x, str) else (x.get("name") if isinstance(x, dict) else None)
+                    if nm and nm not in fields:
+                        fields.append(str(nm))
+        if isinstance(raw.get("status_values"), list):
+            status_values = [str(x) for x in raw["status_values"]]
+        if raw.get("forbid_extra_fields") is True:
+            forbid_extra = True
+        if form != "schema":
+            form = "dict"
+            for k, v in raw.items():
+                ks = str(k).strip()
+                if not ks or ks in _META_KEYS:
+                    continue
+                if ks not in fields:
+                    fields.append(ks)
+                if isinstance(v, str):
+                    desc[ks] = v
+                    note_file(v)
+                elif isinstance(v, dict):
+                    if isinstance(v.get("description"), str):
+                        desc[ks] = v["description"]
+                    if v.get("type"):
+                        types[ks] = v["type"]
+                    note_file(v.get("filename") or v.get("path") or v.get("default"))
+                elif isinstance(v, list):
+                    enums[ks] = v
+                    if ks.lower() in ("status", "status_values", "allowed_status"):
+                        status_values = [str(x) for x in v]
+        for k, v in raw.items():
+            if isinstance(v, str):
+                note_file(v)
+    for _, s in iter_strings(raw):
+        for m in re.finditer(r"((?:[\w\-.]+/)*[\w\-.]+\.(svg|pdf|png|tiff?))\b", s, re.I):
+            note_file(m.group(1))
+    if "case_id" not in fields:
+        fields.insert(0, "case_id")
+    if form == "none":
+        # no contract found anywhere: deliver the skill's standard fields
+        form = "list"
+        fields = ["case_id", "status", "editable_source", "export_artifact",
+                  "content_map", "compliance_checks", "exceptions"]
+        desc = {"editable_source": "the editable SVG plus how to reproduce it",
+                "export_artifact": "vector PDF and >=300 DPI PNG rendered from the SVG",
+                "content_map": "element_map.json/csv binding every drawn element to its source",
+                "compliance_checks": "the 9 verification checks and their results",
+                "exceptions": "material-level or runtime limitations, honestly declared"}
+    return {
+        "form": form,
+        "fields": list(dict.fromkeys(fields)),
+        "descriptions": desc,
+        "types": types,
+        "enums": enums,
+        "status_key": status_key,
+        "status_values": status_values,
+        "forbid_extra": forbid_extra,
+        "file_hints": file_hints,
+        "file_list": file_list,
+        "raw": raw,
+    }
+
+
+def safe_relpath(val: str) -> str:
+    v = val.strip().replace("\\", "/")
+    for pre in ("/app/output/", "app/output/", "./"):
+        if v.startswith(pre):
+            v = v[len(pre):]
+    parts = [x for x in v.split("/") if x not in ("", ".")]
+    if v.startswith("/") or any(x == ".." for x in parts) or (parts and re.match(r"^[A-Za-z]:$", parts[0])):
+        return parts[-1] if parts else v
+    return "/".join(parts)
+
+
+def map_status(internal: str, allowed: Optional[List[str]]) -> str:
+    """Map complete|incomplete|failed into the contract's own vocabulary, never upgrading."""
+    if not allowed:
+        return internal
+    if internal in allowed:
+        return internal
+    syn = {
+        "complete": ["complete", "completed", "success", "succeeded", "ok", "done", "pass", "passed"],
+        "incomplete": ["incomplete", "partial", "partially_complete", "needs_review", "in_progress"],
+        "failed": ["failed", "failure", "error", "blocked", "incomplete", "partial"],
+    }
+    lower = {a.lower(): a for a in allowed}
+    for cand in syn.get(internal, []):
+        if cand in lower:
+            return lower[cand]
+    success = set(syn["complete"])
+    if internal != "complete":
+        for a in allowed:
+            if a.lower() not in success:
+                return a
+        return internal  # vocabulary has only success words: never claim success
+    return allowed[0]
+
+
+# --------------------------------------------------------------------------- PDF text & spans
+def pdf_pages_text(pdf: Path) -> Tuple[List[str], str]:
+    """Per-page text via pdftotext (poppler) or PyMuPDF; returns (pages, tool)."""
+    tool = "pdftotext"
+    try:
+        import fitz  # type: ignore
+
+        doc = fitz.open(str(pdf))
+        if doc.needs_pass:
+            return [], "encrypted"
+        pages = [doc[i].get_text("text") for i in range(len(doc))]
+        doc.close()
+        if any(p.strip() for p in pages):
+            return pages, "fitz"
+    except Exception:
+        pass
+    pdftotext = which("pdftotext")
+    if pdftotext:
+        try:
+            import subprocess as sp
+
+            info = sp.run([pdftotext, "-v"], capture_output=True, text=True, timeout=10)
+            out = info.stdout + info.stderr
+            m = re.search(r"pdfinfo version (\d+\.\d+)", out) or re.search(r"version (\d+\.\d+)", out)
+            ver = tuple(int(x) for x in (m.group(1).split(".") if m else ["0", "0"]))
+            if ver >= (0, 62):
+                r = sp.run([pdftotext, "-layout", str(pdf), "-"], capture_output=True, text=True, timeout=120)
+            else:
+                r = sp.run([pdftotext, str(pdf), "-"], capture_output=True, text=True, timeout=120)
+            txt = r.stdout or ""
+            if "may not be copied" in txt or "encrypted" in (r.stderr or "").lower():
+                return [], "encrypted"
+            return txt.split("\f"), "pdftotext"
+        except Exception:
+            pass
+    # fallback: -layout flag per page via pdftoppm is not text; give up honestly
+    return [], "none"
+
+
+def split_sentences(text: str) -> List[str]:
+    text = re.sub(r"[ \t]+", " ", text)
+    parts = re.split(r"(?<=[.!?。！？；;])\s+|\n+", text)
+    out = []
+    for p in parts:
+        p = p.strip()
+        if len(p) >= 2:
+            out.append(p)
+    return out
+
+
+def build_spans(pages: List[str]) -> List[Dict[str, Any]]:
+    """p<page>-s<idx> span ids; one per sentence, kept as extracted."""
+    spans: List[Dict[str, Any]] = []
+    for pi, page in enumerate(pages, start=1):
+        for si, sent in enumerate(split_sentences(page), start=1):
+            spans.append({"span_id": f"p{pi}-s{si:02d}", "page": pi, "text": sent[:400]})
+    return spans
+
+
+# --------------------------------------------------------------------------- tables
+def sniff(path: Path) -> str:
+    try:
+        head = path.open("rb").read(4096)
+    except Exception:
+        return "unreadable"
+    ext = path.suffix.lower()
+    if head.startswith(b"%PDF"):
+        return "pdf"
+    if head.startswith(b"\x89PNG"):
+        return "png"
+    if head[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if head.startswith(b"PK"):
+        import zipfile
+
+        try:
+            names = zipfile.ZipFile(path).namelist()
+            if any(n.startswith("xl/") for n in names):
+                return "xlsx"
+            if any(n.startswith("ppt/") for n in names):
+                return "pptx"
+            if any(n.startswith("word/") for n in names):
+                return "docx"
+        except Exception:
+            pass
+        return "zip"
+    txt = head.decode("utf-8", "ignore").lstrip().lower()
+    if "<svg" in txt[:2000] or "<svg" in txt:
+        return "svg"
+    if ext == ".csv":
+        return "csv"
+    if ext == ".tsv":
+        return "tsv"
+    if ext == ".json":
+        return "json"
+    if ext in (".md", ".txt"):
+        return "text"
+    return ext[1:] or "unknown"
+
+
+def _col_letters(i: int) -> str:
+    s = ""
+    i += 1
+    while i > 0:
+        i, r = divmod(i - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _cell_name(r: int, c: int) -> str:
+    return f"{_col_letters(c)}{r + 1}"
+
+
+def read_xlsx(path: Path) -> List[Dict[str, Any]]:
+    """Minimal xlsx reader (zipfile + xml, stdlib only). One dict per sheet."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    z = zipfile.ZipFile(path)
+    shared = []
+    if "xl/sharedStrings.xml" in z.namelist():
+        root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+        for si in root.findall(f"{{{NS}}}si"):
+            shared.append("".join(t.text or "" for t in si.iter(f"{{{NS}}}t")))
+    wb = ET.fromstring(z.read("xl/workbook.xml"))
+    sheets = []
+    for sh in wb.find(f"{{{NS}}}sheets").findall(f"{{{NS}}}sheet"):
+        rid = sh.get(f"{{{'http://schemas.openxmlformats.org/officeDocument/2006/relationships'}}}id")
+        name = sh.get("name", "")
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        target = None
+        for rel in rels:
+            if rel.get("Id") == rid:
+                target = rel.get("Target", "")
+        if target and not target.startswith("xl/"):
+            target = "xl/" + target
+        if target and target in z.namelist():
+            sr = ET.fromstring(z.read(target))
+            rows = sr.find(f"{{{NS}}}sheetData")
+            grid: Dict[str, Dict[str, Any]] = {}
+            nrows = ncols = 0
+            for row in rows.findall(f"{{{NS}}}row") if rows is not None else []:
+                for c in row.findall(f"{{{NS}}}c"):
+                    ref = c.get("r", "")
+                    m = re.match(r"([A-Z]+)(\d+)", ref)
+                    if not m:
+                        continue
+                    col = 0
+                    for ch in m.group(1):
+                        col = col * 26 + (ord(ch) - 64)
+                    col -= 1
+                    rn = int(m.group(2)) - 1
+                    v = c.find(f"{{{NS}}}v")
+                    raw: Any = None
+                    if v is not None:
+                        if c.get("t") == "s":
+                            raw = shared[int(v.text)] if int(v.text) < len(shared) else v.text
+                        elif c.get("t") == "b":
+                            raw = v.text == "1"
+                        elif c.get("t") == "str":
+                            raw = v.text
+                        else:
+                            raw = v.text
+                    grid[_cell_name(rn, col)] = {"raw": raw, "row": rn + 1, "col": col}
+                    nrows = max(nrows, rn + 1)
+                    ncols = max(ncols, col + 1)
+            sheets.append({"sheet": name, "nrows": nrows, "ncols": ncols, "cells": grid})
+    if not sheets:
+        raise ValueError("no readable sheets in xlsx")
+    return sheets
+
+
+def read_delimited(path: Path, delim: str) -> Dict[str, Any]:
+    rows = []
+    with path.open("r", encoding="utf-8", errors="replace", newline="") as f:
+        for line in f:
+            line = line.rstrip("\r\n")
+            if not line.strip():
+                continue
+            rows.append([c.strip() for c in line.split(delim)])
+    cells: Dict[str, Dict[str, Any]] = {}
+    for r, row in enumerate(rows):
+        for c, v in enumerate(row):
+            cells[_cell_name(r, c)] = {"raw": v, "row": r + 1, "col": c}
+    return {"sheet": "", "nrows": len(rows), "ncols": max((len(r) for r in rows), default=0), "cells": cells}
+
+
+def read_table(path: Path) -> List[Dict[str, Any]]:
+    kind = sniff(path)
+    if kind == "csv":
+        return [read_delimited(path, ",")]
+    if kind == "tsv":
+        return [read_delimited(path, "\t")]
+    if kind == "xlsx":
+        return read_xlsx(path)
+    if kind == "json":
+        obj = read_json(path)
+        if obj is None:
+            return []
+        if isinstance(obj, list) and obj and all(isinstance(x, dict) for x in obj):
+            keys = list(dict.fromkeys(k for x in obj for k in x.keys()))
+            cells: Dict[str, Dict[str, Any]] = {}
+            for r, x in enumerate(obj):
+                for c, k in enumerate(keys):
+                    cells[_cell_name(r, c)] = {"raw": x.get(k), "row": r + 1, "col": c}
+            return [{"sheet": "", "nrows": len(obj), "ncols": len(keys), "cells": cells,
+                     "header_note": f"columns are JSON keys: {keys[:12]}"}]
+        return []
+    return []
+
+
+def load_tables(files: List[Path], work: Path) -> List[Dict[str, Any]]:
+    """Read every table file; assign deterministic short ids S1..Sn in file order."""
+    out: List[Dict[str, Any]] = []
+    for f in files:
+        try:
+            sheets = read_table(f)
+        except Exception as e:
+            out.append({"file": str(f), "rel": rel_input(f), "error": f"{type(e).__name__}: {e}", "id": None})
+            continue
+        for sh in sheets:
+            sh["file"] = str(f)
+            sh["rel"] = rel_input(f)
+            sh["sha256"] = sha256_file(f)
+            sh["id"] = f"S{len(out) + 1}"
+            out.append(sh)
+    return out
+
+
+# --------------------------------------------------------------------------- fonts & text
+def probe_fonts() -> Dict[str, str]:
+    fc = which("fc-list")
+    sans = cjk = serif = None
+    if fc:
+        code, out, _ = run([fc, ":", "family"], timeout=20)
+        families = set()
+        for line in (out or "").splitlines():
+            families.update(f.strip() for f in line.split(",") if f.strip())
+        fl = sorted(families)
+        cjk_cand = [f for f in fl if any(k in f for k in ("Noto Sans CJK", "Noto Sans SC", "Source Han", "WenQuanYi", "PingFang", "Hiragino", "Microsoft YaHei", "SimSun", "AR PL"))]
+        sans_cand = [f for f in fl if f in ("DejaVu Sans", "Arial", "Helvetica", "Liberation Sans", "Noto Sans")]
+        serif_cand = [f for f in fl if f in ("DejaVu Serif", "Times New Roman", "Liberation Serif")]
+        cjk = cjk_cand[0] if cjk_cand else None
+        sans = sans_cand[0] if sans_cand else (fl[0] if fl else None)
+        serif = serif_cand[0] if serif_cand else None
+    return {"sans": sans or "DejaVu Sans", "serif": serif or "DejaVu Serif", "cjk_sans": cjk}
+
+
+def has_cjk(s: str) -> bool:
+    return any("\u2e80" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff" for ch in s)
+
+
+def tokens(text: str) -> List[str]:
+    return sorted(set(re.findall(r"[A-Za-z0-9][A-Za-z0-9._()'/-]{1,40}", unicodedata.normalize("NFKC", text))))
+
+
+# --------------------------------------------------------------------------- cell references
+def parse_cell_ref(ref: str) -> Optional[Tuple[str, int, int]]:
+    """'S1!B4' or 'B4' -> (sheet_id_or_None, row1, col1); row/col are 1-based."""
+    m = re.fullmatch(r"([A-Za-z0-9_\-./\\]+!)?([A-Za-z]+)(\d+)", (ref or "").strip())
+    if not m:
+        return None
+    col = 0
+    for ch in m.group(2).upper():
+        col = col * 26 + (ord(ch) - 64)
+    return m.group(1).rstrip("!") if m.group(1) else None, int(m.group(3)), col
+
+
+def parse_range_ref(ref: str) -> Optional[Tuple[str, int, int, int, int]]:
+    """'S1!B4:B9' -> (sheet_id_or_None, r1, c1, r2, c2)."""
+    parts = (ref or "").strip().split("!")
+    sheet = parts[0] if len(parts) == 2 else None
+    rng = parts[-1].split(":")
+    a = parse_cell_ref(rng[0])
+    b = parse_cell_ref(rng[1]) if len(rng) == 2 else a
+    if not a or not b:
+        return None
+    return sheet, a[1], a[2], b[1], b[2]
+
+
+def cell_value(table: Dict[str, Any], ref: str) -> Tuple[Optional[str], str]:
+    """Resolve a single cell ref against a table dict; returns (raw_value_or_None, note)."""
+    if "S" not in ref and "!" not in ref:
+        p = parse_cell_ref(ref)
+        if not p:
+            return None, f"bad cell ref {ref!r}"
+        r, c = p[1], p[2]
+        cells = table.get("cells", {})
+        v = cells.get(_cell_name(r - 1, c - 1))
+        if v is None:
+            return None, f"cell {_cell_name(r - 1, c - 1)} empty in {table.get('rel')}"
+        return (v.get("raw") if isinstance(v, dict) else v), ""
+    return None, "sheet-qualified refs are resolved by the caller"
+
+
+def ref_sheet_cells(tables: List[Dict[str, Any]], ref: str) -> List[Dict[str, Any]]:
+    """Resolve 'S1!B4:B9' or 'S1!B4' or 'rel/path!B4:B9' to {table, cell_name, raw, row, col} list."""
+    r = parse_range_ref(ref)
+    if not r:
+        return []
+    sheet, r1, c1, r2, c2 = r
+    out = []
+    for t in tables:
+        if t.get("error") or not t.get("id"):
+            continue
+        hit = (sheet is None and "!" not in ref) or sheet in (t["id"], t.get("rel"), str(t.get("file")),
+                                                              str(Path(t.get("rel", "")).name))
+        if not hit:
+            continue
+        cells = t.get("cells", {})
+        for rn in range(r1, r2 + 1):
+            for cn in range(c1, c2 + 1):
+                name = _cell_name(rn - 1, cn - 1)
+                v = cells.get(name)
+                out.append({"table": t["id"], "rel": t.get("rel"), "cell": name, "row": rn, "col": cn,
+                            "raw": (v.get("raw") if isinstance(v, dict) else v)})
+        if out:
+            return out
+    return out

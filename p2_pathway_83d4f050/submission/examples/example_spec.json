@@ -1,0 +1,46 @@
+{
+  "note": "[EXAMPLE ONLY] full pathway_spec.json shape: pathway + expression encoding + a bar chart + contract_values. Spans/cells must exist in the real material of the case.",
+  "figure": {"name": "example_pathway", "title": "EXAMPLE - do not ship as a case answer", "width_mm": 190, "height_mm": 195, "dpi": 300},
+  "compartments": [
+    {"id": "ec", "label": "Extracellular", "zone": "extracellular"},
+    {"id": "pm", "label": "Plasma membrane", "zone": "membrane"},
+    {"id": "cy", "label": "Cytoplasm", "zone": "cytoplasm"},
+    {"id": "mt", "label": "Mitochondria", "zone": "organelle"},
+    {"id": "nu", "label": "Nucleus", "zone": "nucleus", "double_membrane": true}
+  ],
+  "nodes": [
+    {"id": "IL6", "label": "IL-6", "kind": "protein", "compartment": "ec", "source": "p3-s04"},
+    {"id": "IL6R", "label": "IL-6R", "kind": "receptor", "compartment": "pm", "source": "p3-s05"},
+    {"id": "GP130", "label": "GP130", "kind": "protein", "compartment": "pm", "source": "p3-s05"},
+    {"id": "JAK1", "label": "JAK1", "kind": "protein", "compartment": "cy", "source": "p3-s06"},
+    {"id": "STAT3", "label": "STAT3", "kind": "protein", "compartment": "cy", "source": "p3-s07"},
+    {"id": "pSTAT3", "label": "p-STAT3", "kind": "protein", "modified": "phosphorylated", "compartment": "cy", "source": "p3-s07"},
+    {"id": "pSTAT3d", "label": "p-STAT3 dimer", "kind": "complex", "compartment": "nu", "source": "p3-s08"},
+    {"id": "Socs3", "label": "Socs3", "kind": "gene", "species": "mouse", "compartment": "nu", "source": "p3-s09"},
+    {"id": "SOCS3", "label": "SOCS3", "kind": "protein", "compartment": "cy", "source": "p3-s10"},
+    {"id": "Bax", "label": "BAX", "kind": "protein", "compartment": "mt", "source": "p4-s01"}
+  ],
+  "edges": [
+    {"id": "e1", "from": "IL6", "to": "IL6R", "type": "bind", "source": "p3-s05"},
+    {"id": "e2", "from": "IL6R", "to": "GP130", "type": "bind", "source": "p3-s05"},
+    {"id": "e3", "from": "IL6R", "to": "JAK1", "type": "activate", "source": "p3-s06"},
+    {"id": "e4", "from": "JAK1", "to": "STAT3", "type": "phosphorylate", "source": "p3-s07"},
+    {"id": "e5", "from": "STAT3", "to": "pSTAT3", "type": "activate", "source": "p3-s07"},
+    {"id": "e6", "from": "pSTAT3", "to": "pSTAT3d", "type": "translocate", "source": "p3-s08"},
+    {"id": "e7", "from": "pSTAT3d", "to": "Socs3", "type": "express", "source": "p3-s09"},
+    {"id": "e8", "from": "Socs3", "to": "SOCS3", "type": "express", "source": "p3-s09"},
+    {"id": "e9", "from": "SOCS3", "to": "JAK1", "type": "inhibit", "source": "p3-s10", "effect": "feedback"},
+    {"id": "e10", "from": "pSTAT3", "to": "Bax", "type": "putative", "certainty": "putative", "source": "p4-s02"}
+  ],
+  "encoding": {
+    "node_fill": {"by": "expression", "scale": "blues", "unit": "TPM",
+                  "cells": {"STAT3": "S1!B4", "pSTAT3": "S1!C4", "SOCS3": "S1!D4", "Bax": "S1!E4"}}
+  },
+  "charts": [
+    {"id": "expr_bar", "type": "bar", "x_mm": 10, "width_mm": 80, "height_mm": 32,
+     "x_label": "Genotype", "y_label": "mRNA", "ymax": 12,
+     "series": [{"name": "WT", "color": "#0072B2", "data": {"Il6": "S1!B2", "Socs3": "S1!B3"}},
+                {"name": "KO", "color": "#D55E00", "data": {"Il6": "S1!C2", "Socs3": "S1!C3"}}]}
+  ],
+  "contract_values": {"summary": "[EXAMPLE ONLY] narrative summary of the delivered figure with its status"}
+}
