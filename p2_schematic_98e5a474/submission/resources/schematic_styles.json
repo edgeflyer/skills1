@@ -1,0 +1,22 @@
+{
+  "presets": {
+    "journal": {"width_mm": 180, "dpi": 300},
+    "column": {"width_mm": 88, "dpi": 600},
+    "slides": {"width_mm": 254, "dpi": 300}
+  },
+  "ink": "#162F42",
+  "palette": ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#292929", "#F0E442"],
+  "relations": {
+    "flow": ["Flow", "流向", "#344E60", "arrow"],
+    "activate": ["Activation", "激活", "#007F61", "double"],
+    "inhibit": ["Inhibition", "抑制", "#BB470E", "bar"],
+    "feedback": ["Feedback", "反馈", "#885481", "loop"],
+    "causal": ["Causation", "因果", "#005689", "diamond"],
+    "bind": ["Binding", "结合", "#74496F", "both"],
+    "complex": ["Complex", "复合物", "#6F5826", "squares"],
+    "putative": ["Putative", "推测", "#525C68", "open"],
+    "unknown": ["Unresolved", "未确定", "#525C68", "none"],
+    "contain": ["Contains", "包含", "#49667D", "enclosure"],
+    "parallel": ["Parallel", "并列", "#49667D", "alignment"]
+  }
+}

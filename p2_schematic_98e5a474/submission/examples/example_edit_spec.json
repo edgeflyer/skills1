@@ -1,0 +1,9 @@
+{
+  "example":"[EXAMPLE ONLY]",
+  "mode":"edit",
+  "strategy":"inplace",
+  "source_svg":"source.svg",
+  "colors":{"#0072B2":"#005C57"},
+  "edits":[{"text":"Sensor","new":"Reader","src":"F3"}],
+  "contract_values":{"figure":"fig/updated.svg"}
+}

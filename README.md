@@ -4,6 +4,8 @@
 
 ## 作品索引
 
+- **第 1 题 `challenge-98e5a474`（科研示意图生成与编辑）** [作品目录](./p2_schematic_98e5a474/submission/)
+  - [入口定义](./p2_schematic_98e5a474/submission/SKILL.md) · [作品说明](./p2_schematic_98e5a474/submission/SUBMISSION.md) · [使用文档](./p2_schematic_98e5a474/submission/README.md)
 - **第 2 题 `challenge-1bd90d8a`（科研数据图表生成与编辑）**：[`p2_chart_1bd90d8a/submission/`](./p2_chart_1bd90d8a/submission/)
   - 入口定义：[`p2_chart_1bd90d8a/submission/SKILL.md`](./p2_chart_1bd90d8a/submission/SKILL.md)
   - 作品说明：[`p2_chart_1bd90d8a/submission/SUBMISSION.md`](./p2_chart_1bd90d8a/submission/SUBMISSION.md)

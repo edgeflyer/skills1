@@ -1,0 +1,18 @@
+{
+  "example": "[EXAMPLE ONLY]",
+  "mode": "generate",
+  "width_mm": 165,
+  "language": "en",
+  "groups": [{"id":"rack","label":"Test rack","src":"F2-L1"}],
+  "nodes": [
+    {"id":"a","group":"rack","label_cell":"S1!A2","category_cell":"S1!B2","value_cell":"S1!C2","unit":"ms","src":"F2-L1"},
+    {"id":"b","group":"rack","label_cell":"S1!A3","category_cell":"S1!B3","value_cell":"S1!C3","unit":"ms","src":"F2-L1"},
+    {"id":"c","group":"rack","label_cell":"S1!A4","category_cell":"S1!B4","value_cell":"S1!C4","unit":"ms","src":"F2-L1"}
+  ],
+  "edges": [
+    {"from":"a","to":"b","type":"flow","src":"F2-L2"},
+    {"from":"b","to":"c","type":"inhibit","src":"F2-L3"},
+    {"from":"c","to":"a","type":"putative","src":"F2-L4"}
+  ],
+  "contract_values": {"figure":"fig/test.svg"}
+}
