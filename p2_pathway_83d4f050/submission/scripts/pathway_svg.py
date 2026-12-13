@@ -303,6 +303,8 @@ def build_layout(spec: Dict[str, Any]) -> Dict[str, Any]:
                                 str(n.get("id") or n.get("label")) == nid), nid))
                 # box width follows the label so adjacent columns do not collide
                 hw = max(8.0, min(26.0, 2.0 + len(lbl) * 11 * 0.62 / (2 * MM)))
+                # clamp inside the content area so node boxes never spill into the legend strip
+                x = min(max(x, b["x0"] + hw + 1.5), b["x1"] - hw - 1.5)
                 pos[nid] = {"cx": f2(x), "cy": f2(y), "hw": f2(hw), "hh": 6.0, "w": f2(hw * 2), "h": 12.0}
     # explicit overrides
     for i, n in enumerate(nodes_in):
@@ -493,22 +495,23 @@ def build_svg(spec: Dict[str, Any], brief: Dict[str, Any], font: Dict[str, str],
         zone = _node_zone(n, lay)
         data = (f'data-entity="{esc(nid)}" data-kind="{esc(kind)}" data-compartment="{esc(zone)}" '
                 f'data-src="{esc(n.get("source") or "")}"')
+        font_style = 'font-style="italic"' if italic else ""
         if kind == "complex":
             L.append(f'  <g id="n-{C.sha8(nid)}" {data}>\n'
                      f'    <rect x="{f2(x - hw - 3)}" y="{f2(y - hh - 3)}" width="{f2(2 * hw + 6)}" height="{f2(2 * hh + 6)}" rx="10" fill="none" stroke="{esc(stroke)}" stroke-width="1.0" stroke-dasharray="3 2"/>\n'
                      f'    <rect x="{f2(x - hw)}" y="{f2(y - hh)}" width="{f2(2 * hw)}" height="{f2(2 * hh)}" rx="8" fill="{esc(fill)}" stroke="{esc(stroke)}" stroke-width="1.5"/>\n'
-                     f'    <text x="{f2(x)}" y="{f2(y + 3.4)}" text-anchor="middle" font-size="11" {"font-style=\"italic\"" if italic else ""} font-family="{esc(font_cjk if C.has_cjk(label) else font_sans)}" fill="#111">{esc(label)}</text>\n'
+                     f'    <text x="{f2(x)}" y="{f2(y + 3.4)}" text-anchor="middle" font-size="11" {font_style} font-family="{esc(font_cjk if C.has_cjk(label) else font_sans)}" fill="#111">{esc(label)}</text>\n'
                      f'  </g>\n')
         elif shape == "ellipse":
             L.append(f'  <g id="n-{C.sha8(nid)}" {data}>\n'
                      f'    <ellipse cx="{f2(x)}" cy="{f2(y)}" rx="{f2(hw)}" ry="{f2(hh)}" fill="{esc(fill)}" stroke="{esc(stroke)}" stroke-width="1.5"/>\n'
-                     f'    <text x="{f2(x)}" y="{f2(y + 3.4)}" text-anchor="middle" font-size="11" {"font-style=\"italic\"" if italic else ""} font-family="{esc(font_cjk if C.has_cjk(label) else font_sans)}" fill="#111">{esc(label)}</text>\n'
+                     f'    <text x="{f2(x)}" y="{f2(y + 3.4)}" text-anchor="middle" font-size="11" {font_style} font-family="{esc(font_cjk if C.has_cjk(label) else font_sans)}" fill="#111">{esc(label)}</text>\n'
                      f'  </g>\n')
         else:
             dash = ' stroke-dasharray="4 3"' if n.get("uncertain") else ""
             L.append(f'  <g id="n-{C.sha8(nid)}" {data}>\n'
                      f'    <rect x="{f2(x - hw)}" y="{f2(y - hh)}" width="{f2(2 * hw)}" height="{f2(2 * hh)}" rx="7" fill="{esc(fill)}" stroke="{esc(stroke)}" stroke-width="1.5"{dash}/>\n'
-                     f'    <text x="{f2(x)}" y="{f2(y + 3.4)}" text-anchor="middle" font-size="11" {"font-style=\"italic\"" if italic else ""} font-family="{esc(font_cjk if C.has_cjk(label) else font_sans)}" fill="#111">{esc(label)}</text>\n'
+                     f'    <text x="{f2(x)}" y="{f2(y + 3.4)}" text-anchor="middle" font-size="11" {font_style} font-family="{esc(font_cjk if C.has_cjk(label) else font_sans)}" fill="#111">{esc(label)}</text>\n'
                      f'  </g>\n')
         if n.get("modified") and str(n["modified"]) in MODIFIED_BADGES:
             tag, _ = MODIFIED_BADGES[str(n["modified"])]
@@ -559,16 +562,32 @@ def build_svg(spec: Dict[str, Any], brief: Dict[str, Any], font: Dict[str, str],
         scale_legend.append({"kind": "encoding", "label": label, "low": f2(lo), "high": f2(hi),
                              "colors": stops, "source": "; ".join(sorted(str(c) for c in cells.values()))})
 
-    # ---------------------------------------------------------------- legend
+    # ---------------------------------------------------------------- charts first: their height sets the canvas
     legend = spec.get("legend") if isinstance(spec.get("legend"), dict) else {}
+    charts = spec.get("charts") or []
+    chart_reports = {"svg_lines": [], "reports": [], "max_y": None}
+    if charts:
+        chart_reports = build_charts(charts, extras or {}, font_cjk, font_sans,
+                                     auto_y=(lay["bands"][-1]["y1"] + 5.0) if lay.get("bands") else None,
+                                     max_x=W - (56.0 if legend.get("show", True) else 0.0) - 6.0)
+
+    # ---------------------------------------------------------------- legend
+    lw_mm = 56.0
+    lx = (W - lw_mm) * MM - 2
+    used_types = sorted({e["type"] for e in edge_map.values()})
+    rows = len(used_types) + len(scale_legend) * 2
+    lh_mm = (6 + rows) * 4.6 + 4
+    # grow the canvas so legend and stacked charts always fit inside it
+    H_final = H
+    if chart_reports.get("max_y"):
+        H_final = max(H_final, chart_reports["max_y"] + 4)
+    if legend.get("show", True):
+        H_final = max(H_final, lh_mm + 10)
+    if H_final > H:
+        L[0] = _svg_open(W, H_final, ' xmlns:xlink="http://www.w3.org/1999/xlink"')
     if legend.get("show", True):
         L.append('<g id="legend">\n')
-        lw_mm = 56.0
-        lx = (W - lw_mm) * MM - 2
-        used_types = sorted({e["type"] for e in edge_map.values()})
-        rows = len(used_types) + len(scale_legend) * 2
-        lh_mm = 10.0 + rows * 4.6
-        ly = (H - lh_mm) * MM - 4
+        ly = (H_final - lh_mm) * MM - 4
         L.append(f'  <rect id="legend-box" x="{f2(lx)}" y="{f2(ly)}" width="{(lw_mm * MM)}" height="{(lh_mm * MM)}" fill="#FFFFFF" stroke="#CCCCCC" stroke-width="1" rx="6"/>\n')
         L.append(f'  <text id="legend-title" x="{f2(lx + 5)}" y="{f2(ly + 5 * MM)}" font-size="9.5" font-weight="bold" fill="#333">Legend</text>\n')
         row = 0
@@ -597,13 +616,9 @@ def build_svg(spec: Dict[str, Any], brief: Dict[str, Any], font: Dict[str, str],
             row += 2
         L.append('</g>\n')
 
-    # ---------------------------------------------------------------- charts
-    charts = spec.get("charts") or []
+    # ---------------------------------------------------------------- charts (rendered lines, already computed above)
     if charts:
         L.append('<g id="charts">\n')
-        chart_reports = build_charts(charts, extras or {}, font_cjk, font_sans,
-                                     auto_y=(lay["bands"][-1]["y1"] + 5.0) if lay.get("bands") else None,
-                                     max_x=W - (56.0 if legend.get("show", True) else 0.0) - 6.0)
         L.extend(chart_reports["svg_lines"])
         L.append('</g>\n')
 
@@ -616,22 +631,60 @@ def build_svg(spec: Dict[str, Any], brief: Dict[str, Any], font: Dict[str, str],
     out_path.write_text(svg, encoding="utf-8")
     return {"svg": str(out_path), "sha256": hashlib.sha256(svg.encode("utf-8")).hexdigest(),
             "nodes": node_map, "edges": edge_map, "changes": changes, "hard": hard,
-            "width_mm": W, "height_mm": H, "scale_legend": scale_legend}
+            "width_mm": W, "height_mm": H_final, "scale_legend": scale_legend,
+            "chart_reports": chart_reports}
 
 
 # --------------------------------------------------------------------------- charts
 def _num(raw: Any) -> Optional[float]:
-    try:
-        return float(re.sub(r"[^\d.\-]", "", str(raw)))
-    except Exception:
+    """Strict numeric parse: float() first, then tolerant cleanup; never strips 'e'."""
+    if raw is None:
         return None
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    s = str(raw).strip().replace(",", "")
+    try:
+        return float(s)
+    except Exception:
+        pass
+    m = re.match(r"^[^0-9\-+.]*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", s)
+    return float(m.group(1)) if m else None
+
+
+def _series_values(s: Dict[str, Any], extras: Dict[str, Any]) -> Dict[str, Optional[float]]:
+    """Resolve a series' data dict: {cat -> float} from cell refs or numeric literals."""
+    out: Dict[str, Optional[float]] = {}
+    for cat, v in (s.get("data") or {}).items():
+        if isinstance(v, str) and "!" in str(v):
+            rows = extras.get("cell_rows", {}).get(str(v))
+            out[cat] = _num(rows[0].get("raw")) if rows else None
+        else:
+            out[cat] = _num(v)
+    return out
+
+
+def _auto_range(vals: List[float]) -> Tuple[float, float]:
+    vals = [v for v in vals if v is not None]
+    lo, hi = min(vals + [0.0]), max(vals + [0.0])
+    if lo == hi:
+        pad = max(1.0, abs(lo) * 0.1)
+        return lo - pad, hi + pad
+    pad = (hi - lo) * 0.08
+    return lo - pad, hi + pad
 
 
 def build_charts(charts: List[Dict[str, Any]], extras: Dict[str, Any], font_cjk: str, font_sans: str,
                  auto_y: Optional[float] = None, max_x: Optional[float] = None) -> Dict[str, Any]:
-    """Minimal publication charts (bar/dot/line/heatmap) with per-mark source cells."""
+    """Publication charts (bar/dot/line/heatmap) with per-mark source cells and a geometry report.
+
+    The value axis always fits the resolved data (auto-range incl. 0); explicit ymin/ymax are
+    treated as limits and the range is widened when data falls outside. Marks are drawn at their
+    TRUE heights - never clamped. The report gives every mark's geometry for read-back checks."""
     lines: List[str] = []
     reports: List[Dict[str, Any]] = []
+    max_y: Optional[float] = None
     for ci, ch in enumerate(charts):
         cid = str(ch.get("id") or f"chart{ci + 1}")
         typ = str(ch.get("type") or "bar")
@@ -645,76 +698,124 @@ def build_charts(charts: List[Dict[str, Any]], extras: Dict[str, Any], font_cjk:
         if max_x and px + pw > max_x:
             pw = max(40.0, max_x - px)
         ph = float(ch.get("height_mm", 40))
+        max_y = max(max_y or 0.0, py + ph)
         lines.append(f'<g id="chart-{C.sha8(cid)}" data-chart="{esc(cid)}">\n')
         lines.append(f'  <rect x="{f2(px * MM)}" y="{f2(py * MM)}" width="{f2(pw * MM)}" height="{f2(ph * MM)}" fill="#FFFFFF" stroke="#AAA" stroke-width="1"/>\n')
         marks: Dict[str, Any] = {}
+        rep: Dict[str, Any] = {"chart_id": cid, "type": typ, "marks": []}
         if typ in ("bar", "dot"):
-            series = ch.get("series") or []
-            cats = list(series[0].get("data", {}).keys()) if series else []
-            n_s = max(1, len(series))
+            series = [s for s in (ch.get("series") or []) if isinstance(s, dict)]
+            svals = [_series_values(s, extras) for s in series]
+            cats: List[str] = []
+            for sd in svals:
+                for k in sd:
+                    if k not in cats:
+                        cats.append(k)
+            if not series or not cats:
+                lines.append(f'  <text x="{f2(px * MM + 8)}" y="{f2(py * MM + 14)}" font-size="8.5" fill="#B33">no data resolved for {esc(cid)}</text>\n')
+                rep["marks"] = []
+                lines.append('</g>\n')
+                reports.append(rep)
+                continue
+            n_s = len(series)
             x0, x1 = px * MM + 8, (px + pw) * MM - 6
-            y0, y1 = py * MM + 8, (py + ph) * MM - 10
-            ymax = float(ch.get("ymax") or 1.0)
-            ymin = float(ch.get("ymin") if ch.get("ymin") is not None else 0.0)
-            yspan = max(0.0001, ymax - ymin)
-            ybase = y1 - (y1 - y0) * 0.85 * ((0.0 - ymin) / yspan)  # axis line
-            lines.append(f'    <line x1="{f2(x0)}" y1="{f2(ybase)}" x2="{f2(x1)}" y2="{f2(ybase)}" stroke="#999" stroke-width="0.8"/>\n')
+            y0, y1 = py * MM + 8 + 10, (py + ph) * MM - 10  # +10 reserves the series-legend row
+            all_vals = [v for sd in svals for v in sd.values() if v is not None]
+            lo, hi = _auto_range(all_vals)
+            explicit_ymin = _num(ch.get("ymin")) if ch.get("ymin") is not None else None
+            explicit_ymax = _num(ch.get("ymax")) if ch.get("ymax") is not None else None
+            # explicit limits are a stated range; if the data is wider, extend and say so (never clamp)
+            if explicit_ymin is not None:
+                lo = explicit_ymin
+            if explicit_ymax is not None:
+                hi = explicit_ymax
+            if all_vals:
+                dmin, dmax = min(all_vals), max(all_vals)
+                if dmin < lo or dmax > hi:
+                    lo, hi = min(lo, dmin), max(hi, dmax)
+                    rep["range_extended"] = True
+            yspan = max(1e-9, hi - lo)
+            ybase = y1 - (y1 - y0) * (0.0 - lo) / yspan
+            ybase = min(max(ybase, y0), y1)
+            rep["scale"] = {"ymin": f2(lo), "ymax": f2(hi), "ybase_px": f2(ybase), "y0_px": f2(y0), "y1_px": f2(y1)}
+            # series legend row (colour + name) - fixes missing WT/KO grouping labels
+            lx_c = px * MM + 8
             for si, s in enumerate(series):
-                data = s.get("data") or {}
-                for k, v in enumerate(data.values()):
-                    if not cats:
-                        break
-                    cat_w = (x1 - x0) / max(1, len(cats))
-                    cxx = x0 + k * cat_w + (si + 0.5) * cat_w / n_s
-                    # values come ONLY from resolved source cells or numeric literals in the spec
-                    rows = extras.get("cell_rows", {}).get(str(v)) if isinstance(v, str) and "!" in str(v) else None
-                    raw = rows[0].get("raw") if rows else v
-                    val = _num(raw) if rows is not None or isinstance(v, (int, float)) else None
+                name = str(s.get("name") or f"series{si + 1}")
+                lines.append(f'  <rect x="{f2(lx_c + si * 34)}" y="{f2(py * MM + 7)}" width="8" height="8" fill="{esc(s.get("color") or OKABE["blue"])}" stroke="#333" stroke-width="0.5"/>\n')
+                lines.append(f'  <text x="{f2(lx_c + si * 34 + 11)}" y="{f2(py * MM + 13)}" font-size="7.5" fill="#333" data-series-label="{esc(name)}">{esc(name)}</text>\n')
+            lines.append(f'    <line x1="{f2(x0)}" y1="{f2(ybase)}" x2="{f2(x1)}" y2="{f2(ybase)}" stroke="#999" stroke-width="0.8" data-axis="y0"/>\n')
+            for si, sd in enumerate(svals):
+                s = series[si]
+                for k, val in sd.items():
                     if val is None:
                         continue
-                    yv = y1 - (y1 - y0) * 0.85 * ((min(max(val, ymin), ymax) - ymin) / yspan)
+                    cat_w = (x1 - x0) / max(1, len(cats))
+                    kk = cats.index(k) if k in cats else 0
+                    cxx = x0 + kk * cat_w + (si + 0.5) * cat_w / n_s
+                    yv = y1 - (y1 - y0) * ((val - lo) / yspan)
                     if typ == "bar":
                         bw = cat_w / n_s * 0.7
                         top = min(yv, ybase)
-                        lines.append(f'    <rect id="m-{C.sha8(cid + str(v))}" data-src="{esc(str(v))}" data-value="{f2(val)}" data-series="{esc(s.get("name") or si)}" '
-                                     f'x="{f2(cxx - bw / 2)}" y="{f2(top)}" width="{f2(bw)}" height="{f2(max(0.0, abs(ybase - yv)))}" fill="{esc(s.get("color") or OKABE["blue"])}" stroke="#333" stroke-width="0.6"/>\n')
-                        marks[str(v)] = val
+                        hpx = max(0.0, abs(ybase - yv))
+                        lines.append(f'    <rect id="m-{C.sha8(cid + str(k) + str(si))}" data-src="{esc(str(s.get("data", {}).get(k)))}" data-value="{f2(val)}" data-series="{esc(s.get("name") or si)}" '
+                                     f'x="{f2(cxx - bw / 2)}" y="{f2(top)}" width="{f2(bw)}" height="{f2(hpx)}" fill="{esc(s.get("color") or OKABE["blue"])}" stroke="#333" stroke-width="0.6"/>\n')
+                        rep["marks"].append({"src": s.get("data", {}).get(k), "cat": k, "series": s.get("name"),
+                                             "value": val, "x": f2(cxx - bw / 2), "y": f2(top), "w": f2(bw), "h": f2(hpx)})
                     else:
-                        lines.append(f'    <circle id="m-{C.sha8(cid + str(v))}" data-src="{esc(str(v))}" data-value="{f2(val)}" data-series="{esc(s.get("name") or si)}" '
+                        lines.append(f'    <circle id="m-{C.sha8(cid + str(k) + str(si))}" data-src="{esc(str(s.get("data", {}).get(k)))}" data-value="{f2(val)}" data-series="{esc(s.get("name") or si)}" '
                                      f'cx="{f2(cxx)}" cy="{f2(yv)}" r="2.6" fill="{esc(s.get("color") or OKABE["blue"])}" stroke="#333" stroke-width="0.6"/>\n')
-                        marks[str(v)] = val
+                        rep["marks"].append({"src": s.get("data", {}).get(k), "cat": k, "series": s.get("name"),
+                                             "value": val, "cx": f2(cxx), "cy": f2(yv)})
             if ch.get("x_label"):
                 lines.append(f'    <text x="{f2((x0 + x1) / 2)}" y="{f2(y1 + 10)}" text-anchor="middle" font-size="8.5" fill="#333" '
                              f'font-family="{esc(font_cjk if C.has_cjk(str(ch["x_label"])) else font_sans)}">{esc(ch["x_label"])}</text>\n')
             if ch.get("y_label"):
                 lines.append(f'    <text x="{f2(x0 - 6)}" y="{f2((y0 + y1) / 2)}" text-anchor="middle" font-size="8.5" fill="#333" '
                              f'transform="rotate(-90 {f2(x0 - 6)} {f2((y0 + y1) / 2)})" font-family="{esc(font_cjk if C.has_cjk(str(ch["y_label"])) else font_sans)}">{esc(ch["y_label"])}</text>\n')
-            if cats:
-                for k, cat in enumerate(cats):
-                    cat_w = (x1 - x0) / max(1, len(cats))
-                    lines.append(f'    <text x="{f2(x0 + (k + 0.5) * cat_w)}" y="{f2(y1 + 19)}" text-anchor="middle" font-size="8" fill="#444">{esc(cat)}</text>\n')
+            for k, cat in enumerate(cats):
+                cat_w = (x1 - x0) / max(1, len(cats))
+                lines.append(f'    <text x="{f2(x0 + (k + 0.5) * cat_w)}" y="{f2(y1 + 19)}" text-anchor="middle" font-size="8" fill="#444">{esc(cat)}</text>\n')
         elif typ == "heatmap":
             matrix = ch.get("matrix")
-            if matrix and extras.get("cell_rows", {}).get(str(matrix)):
-                rows = extras["cell_rows"][str(matrix)]
-                ncols = max(1, int(ch.get("ncols") or (len(rows) and rows[0].get("col_max", len(rows)) // max(1, len(rows))) or 4))
+            rows = extras.get("cell_rows", {}).get(str(matrix)) if matrix else None
+            if rows:
+                n = len(rows)
+                ncols = int(ch.get("ncols") or math.ceil(n ** 0.5))
+                nrows = math.ceil(n / max(1, ncols))
                 vals = [_num(r.get("raw")) for r in rows]
-                vals = [v for v in vals if v is not None]
-                lo, hi = (min(vals), max(vals)) if vals else (0.0, 1.0)
+                nums = [v for v in vals if v is not None]
+                lo, hi = (min(nums), max(nums)) if nums else (0.0, 1.0)
                 stops = ["#F7FBFF", "#9ECAE1", "#2171B5"]
                 cw = pw * MM / max(1, ncols)
-                chh = ph * MM / max(1, len(rows))
+                chh = ph * MM / max(1, nrows)
                 for i, r in enumerate(rows):
                     v = _num(r.get("raw"))
                     t = 0 if v is None or hi == lo else min(1.0, max(0.0, (v - lo) / (hi - lo)))
                     col = stops[int(min(2, t * 2))]
-                    lines.append(f'    <rect id="m-{C.sha8(cid + str(r["cell"]))}" data-src="{esc(matrix + "!" + r["cell"])}" data-value="{f2(v) if v is not None else ""}" '
+                    src = f"{matrix}!{r['cell']}"
+                    lines.append(f'    <rect id="m-{C.sha8(cid + r["cell"])}" data-src="{esc(src)}" data-value="{f2(v) if v is not None else ""}" '
                                  f'x="{f2(px * MM + (i % ncols) * cw)}" y="{f2(py * MM + (i // ncols) * chh)}" width="{f2(cw)}" height="{f2(chh)}" fill="{col}" stroke="#FFF" stroke-width="0.8"/>\n')
-                    marks[f"{matrix}!{r['cell']}"] = v
+                    rep["marks"].append({"src": src, "cell": r["cell"], "value": v})
+                rep["scale"] = {"lo": f2(lo), "hi": f2(hi), "colors": stops}
+            else:
+                lines.append(f'  <text x="{f2(px * MM + 8)}" y="{f2(py * MM + 14)}" font-size="8.5" fill="#B33">matrix {esc(str(matrix))} not resolved</text>\n')
         elif typ == "line":
-            series = ch.get("series") or []
+            series = [s for s in (ch.get("series") or []) if isinstance(s, dict)]
             x0, x1 = px * MM + 8, (px + pw) * MM - 6
-            y0, y1 = py * MM + 8, (py + ph) * MM - 10
+            y0, y1 = py * MM + 8 + 10, (py + ph) * MM - 10
+            pts_all: List[Tuple[Optional[float], Optional[float]]] = []
+            for s in series:
+                for xr, yr in zip(s.get("x") or [], s.get("y") or []):
+                    xrows = extras.get("cell_rows", {}).get(str(xr)) if isinstance(xr, str) and "!" in str(xr) else None
+                    yrows = extras.get("cell_rows", {}).get(str(yr)) if isinstance(yr, str) and "!" in str(yr) else None
+                    xv = _num(xrows[0].get("raw")) if xrows else (xr if isinstance(xr, (int, float)) else None)
+                    yv = _num(yrows[0].get("raw")) if yrows else (yr if isinstance(yr, (int, float)) else None)
+                    pts_all.append((xv, yv))
+            xs = [p[0] for p in pts_all if p[0] is not None]
+            ys = [p[1] for p in pts_all if p[1] is not None]
+            xlo, xhi = _auto_range(xs) if xs else (0.0, 1.0)
+            ylo, yhi = _auto_range(ys) if ys else (0.0, 1.0)
             for si, s in enumerate(series):
                 pts = []
                 for xr, yr in zip(s.get("x") or [], s.get("y") or []):
@@ -724,19 +825,18 @@ def build_charts(charts: List[Dict[str, Any]], extras: Dict[str, Any], font_cjk:
                     yv = _num(yrows[0].get("raw")) if yrows else (yr if isinstance(yr, (int, float)) else None)
                     if xv is None or yv is None:
                         continue
-                    pts.append((x0 + (xv - (ch.get("xmin") or 0)) / max(1e-9, (ch.get("xmax") or 1) - (ch.get("xmin") or 0)) * (x1 - x0),
-                                y1 - (yv - (ch.get("ymin") or 0)) / max(1e-9, (ch.get("ymax") or 1) - (ch.get("ymin") or 0)) * (y1 - y0)))
+                    pts.append((x0 + (xv - xlo) / max(1e-9, xhi - xlo) * (x1 - x0),
+                                y1 - (yv - ylo) / max(1e-9, yhi - ylo) * (y1 - y0)))
                 d = " ".join(f"{'M' if i == 0 else 'L'} {f2(p[0])} {f2(p[1])}" for i, p in enumerate(pts))
                 if pts:
                     lines.append(f'    <path id="m-{C.sha8(cid + "-line" + str(si))}" data-series="{esc(s.get("name") or si)}" d="{d}" fill="none" stroke="{esc(s.get("color") or OKABE["green"])}" stroke-width="1.4"/>\n')
                 for i, (xr, yr) in enumerate(zip(s.get("x") or [], s.get("y") or [])):
                     if i < len(pts):
                         lines.append(f'    <circle id="m-{C.sha8(cid + str(yr))}" data-src="{esc(str(yr))}" cx="{f2(pts[i][0])}" cy="{f2(pts[i][1])}" r="2" fill="{esc(s.get("color") or OKABE["green"])}"/>\n')
-                        marks[str(yr)] = None
+            rep["scale"] = {"xmin": f2(xlo), "xmax": f2(xhi), "ymin": f2(ylo), "ymax": f2(yhi)}
         lines.append('</g>\n')
-        reports.append({"chart_id": cid, "type": typ, "marks": len(marks)})
-    return {"svg_lines": lines, "reports": reports}
-
+        reports.append(rep)
+    return {"svg_lines": lines, "reports": reports, "max_y": max_y}
 
 # --------------------------------------------------------------------------- read-back & geometry checks
 def parse_svg(path: Path) -> Dict[str, Any]:
@@ -744,7 +844,7 @@ def parse_svg(path: Path) -> Dict[str, Any]:
     import xml.etree.ElementTree as ET
 
     root = ET.parse(str(path)).getroot()
-    nodes, edges, texts, comps, legend, charts = [], [], [], [], [], []
+    nodes, edges, texts, comps, legend, charts, chart_marks = [], [], [], [], [], [], {}
     parent_map = {c: p for p in root.iter() for c in p}
     for el in root.iter():
         tag = el.tag.rsplit("}", 1)[-1]
@@ -779,17 +879,35 @@ def parse_svg(path: Path) -> Dict[str, Any]:
             texts.append({"id": att.get("id"), "x": _f(att.get("x")), "y": _f(att.get("y")),
                           "size": _f(att.get("font-size"), 11), "text": (el.text or "").strip(),
                           "italic": att.get("font-style") == "italic", "in_node": in_node})
-        elif tag == "rect" and att.get("data-compartment"):
-            comps.append({"id": att.get("id"), "zone": att["data-compartment"],
-                          "x": float(att.get("x")), "y": float(att.get("y")),
-                          "w": float(att.get("width")), "h": float(att.get("height"))})
+        elif tag == "g" and att.get("data-compartment") and not att.get("data-entity"):
+            comp = {"id": att.get("id"), "zone": att["data-compartment"]}
+            for c in el:
+                if c.tag.rsplit("}", 1)[-1] == "rect" and "inner" not in str(c.get("id") or ""):
+                    comp.update({"x": float(c.get("x")), "y": float(c.get("y")),
+                                 "w": float(c.get("width")), "h": float(c.get("height"))})
+            comps.append(comp)
         elif tag == "line" and att.get("data-legend-for"):
             legend.append({"type": att["data-legend-for"], "x1": _f(att.get("x1")), "y1": _f(att.get("y1"))})
         elif tag == "g" and att.get("data-chart"):
-            charts.append(att["data-chart"])
+            cid = att["data-chart"]
+            charts.append(cid)
+            marks = []
+            for c in el.iter():
+                ct = c.tag.rsplit("}", 1)[-1]
+                ca = c.attrib
+                if ct == "rect" and ca.get("data-value") is not None and ca.get("data-series") is not None:
+                    marks.append({"src": ca.get("data-src"), "series": ca.get("data-series"),
+                                  "value": _f(ca.get("data-value")), "x": _f(ca.get("x")),
+                                  "y": _f(ca.get("y")), "w": _f(ca.get("width")), "h": _f(ca.get("height"))})
+                elif ct == "circle" and ca.get("data-value") is not None and ca.get("data-series") is not None:
+                    marks.append({"src": ca.get("data-src"), "series": ca.get("data-series"),
+                                  "value": _f(ca.get("data-value")), "cx": _f(ca.get("cx")), "cy": _f(ca.get("cy"))})
+            chart_marks[cid] = marks
     outlined = bool(root.find(".//{*}path") is None) is False and len(texts) == 0 and _defs_have_glyph_paths(path)
     return {"nodes": nodes, "edges": edges, "texts": texts, "compartments": comps,
-            "legend": legend, "charts": charts, "text_elements": len(texts), "outlined_glyphs": outlined}
+            "legend": legend, "charts": charts, "chart_marks": chart_marks,
+            "text_elements": len(texts), "outlined_glyphs": outlined,
+            "canvas": {"width": _f(root.get("width")), "height": _f(root.get("height"))}}
 
 
 def _f(v: Optional[str], default: float = 0.0) -> float:
@@ -816,8 +934,11 @@ def text_bbox(t: Dict[str, Any]) -> Dict[str, float]:
     w = n * float(t.get("size", 11)) * 0.62
     h = float(t.get("size", 11)) * 1.15
     x, y = float(t.get("x", 0)), float(t.get("y", 0))
-    return {"x0": x - (w if t.get("anchor") != "middle" else w / 2), "y0": y - h + 2,
-            "x1": x + (0 if t.get("anchor") != "middle" else w / 2), "y1": y + 2}
+    if t.get("anchor") == "middle":
+        x0, x1 = x - w / 2, x + w / 2
+    else:
+        x0, x1 = x, x + w
+    return {"x0": x0, "y0": y - h + 2, "x1": x1, "y1": y + 2}
 
 
 def overlaps(a: Dict[str, float], b: Dict[str, float]) -> bool:
@@ -973,16 +1094,16 @@ def export_pdf_png(svg_path: Path, stem: Path, dpi: int = 300, title: str = "") 
         except Exception as e:
             rep["errors"].append(f"cairosvg pdf failed: {str(e)[:120]}")
     if rep["pdf"] is None and C.which("rsvg-convert"):
-        code, _, err = _run_tool(["rsvg-convert", "-f", "pdf", "-o", str(pdf_out), str(svg_path)])
+        code, _, err = _run_tool([C.which("rsvg-convert"), "-f", "pdf", "-o", str(pdf_out), str(svg_path)])
         if code == 0 and pdf_out.exists() and pdf_out.stat().st_size > 400:
             rep["pdf"] = str(pdf_out)
             rep["tools"]["pdf"] = "rsvg-convert"
         else:
             rep["errors"].append(f"rsvg-convert pdf failed rc={code}: {err[:120]}")
     if rep["pdf"] is None and C.which("inkscape"):
-        code, _, err = _run_tool(["inkscape", str(svg_path), "--export-type=pdf", f"--export-filename={pdf_out}"])
+        code, _, err = _run_tool([C.which("inkscape"), str(svg_path), "--export-type=pdf", f"--export-filename={pdf_out}"])
         if code != 0:
-            code, _, err = _run_tool(["inkscape", "--export-pdf=" + str(pdf_out), str(svg_path)])
+            code, _, err = _run_tool([C.which("inkscape"), "--export-pdf=" + str(pdf_out), str(svg_path)])
         if code == 0 and pdf_out.exists() and pdf_out.stat().st_size > 400:
             rep["pdf"] = str(pdf_out)
             rep["tools"]["pdf"] = "inkscape"
@@ -1012,7 +1133,7 @@ def export_pdf_png(svg_path: Path, stem: Path, dpi: int = 300, title: str = "") 
     # --- PNG at >= dpi: prefer rendering the PDF (same pixels as the vector), then direct SVG
     png_dpi = None
     if rep["pdf"] and C.which("pdftoppm"):
-        code, _, err = _run_tool(["pdftoppm", "-r", str(dpi), "-png", "-singlefile", str(pdf_out), str(stem)])
+        code, _, err = _run_tool([C.which("pdftoppm"), "-r", str(dpi), "-png", "-singlefile", str(pdf_out), str(stem)])
         made = stem.with_name(stem.name + ".png")
         if code == 0 and made.exists():
             if str(made) != str(png_out):
@@ -1031,14 +1152,14 @@ def export_pdf_png(svg_path: Path, stem: Path, dpi: int = 300, title: str = "") 
             rep["errors"].append(f"cairosvg png failed: {str(e)[:120]}")
     if rep["png"] is None and C.which("rsvg-convert"):
         zoom = f"{dpi / 96:.3f}"
-        code, _, err = _run_tool(["rsvg-convert", "-z", zoom, "-o", str(png_out), str(svg_path)])
+        code, _, err = _run_tool([C.which("rsvg-convert"), "-z", zoom, "-o", str(png_out), str(svg_path)])
         if code == 0 and png_out.exists():
             rep["png"] = str(png_out)
             rep["tools"]["png"] = f"rsvg-convert zoom={zoom}"
         else:
             rep["errors"].append(f"rsvg-convert png failed rc={code}: {err[:120]}")
     if rep["png"] is None and C.which("inkscape"):
-        code, _, err = _run_tool(["inkscape", str(svg_path), f"--export-dpi={dpi}", "--export-type=png", f"--export-filename={png_out}"])
+        code, _, err = _run_tool([C.which("inkscape"), str(svg_path), f"--export-dpi={dpi}", "--export-type=png", f"--export-filename={png_out}"])
         if code == 0 and png_out.exists():
             rep["png"] = str(png_out)
             rep["tools"]["png"] = f"inkscape dpi={dpi}"
@@ -1352,7 +1473,14 @@ def png_dpi_or(path: Path, expected: int) -> Optional[int]:
             if typ == "pHYs":
                 px = int.from_bytes(data[pos + 8:pos + 12], "big")
                 unit = data[pos + 12]
-                return round(px / 39.37) if unit == 1 else None
+                if px <= 0:
+                    return None
+                if unit == 1:
+                    return round(px / 39.37)
+                # unit 0 = "aspect ratio only", but poppler/PDL writers that emit it mean px per metre
+                if unit == 0 and px > 1000:
+                    return round(px / 39.37)
+                return None
             pos += 12 + ln
         return None
     except Exception:
@@ -1365,20 +1493,22 @@ def png_dpi_or(path: Path, expected: int) -> Optional[int]:
 
 
 def pdf_fonts(path: Path) -> Dict[str, Any]:
-    if not C.which("pdffonts"):
+    b = C.which("pdffonts")
+    if not b:
         return {"checked": False}
-    code, out, _ = _run_tool(["pdffonts", str(path)], timeout=30)
+    code, out, _ = _run_tool([b, str(path)], timeout=30)
     if code != 0:
-        return {"checked": False, "error": out[:120]}
+        return {"checked": False, "error": (out or "")[:120]}
     lines = [l.split() for l in out.splitlines()[2:] if l.strip()]
-    fonts = [{"name": l[0], "type": l[1], "emb": l[2] == "yes"} for l in lines if len(l) >= 3]
+    fonts = [{"name": l[0], "type": l[1], "emb": l[3] == "yes"} for l in lines if len(l) >= 4]
     return {"checked": True, "fonts": fonts, "all_embedded": all(f["emb"] for f in fonts) if fonts else None}
 
 
 def pdf_has_text(path: Path) -> bool:
-    if not C.which("pdftotext"):
+    b = C.which("pdftotext")
+    if not b:
         return False
-    code, out, _ = _run_tool(["pdftotext", str(path), "-"], timeout=30)
+    code, out, _ = _run_tool([b, str(path), "-"], timeout=30)
     return code == 0 and len((out or "").strip()) > 8
 
 
@@ -1442,16 +1572,34 @@ def apply_inplace(svg_path: Path, ops: List[Dict[str, Any]], out_path: Path, ins
         if sel.get("id") and el.get("id") != sel["id"]:
             return False
         if sel.get("text") is not None:
-            if (el.text or "").strip() != str(sel["text"]).strip() and sel["text"] not in (el.text or ""):
+            want = str(sel["text"])
+            actual = (el.text or "").strip()
+            mode = str(sel.get("text_match") or "exact")
+            if mode == "contains":
+                if want not in (el.text or ""):
+                    return False
+            elif actual != want.strip():
                 return False
+        if sel.get("stroke") is not None and el.get("stroke") != str(sel["stroke"]):
+            return False
+        if sel.get("fill") is not None and el.get("fill") != str(sel["fill"]):
+            return False
+        if sel.get("font_size") is not None and el.get("font-size") != str(sel["font_size"]):
+            return False
         for k, v in (sel.get("attrs") or {}).items():
             if el.get(k) != v:
                 return False
         return True
 
+    allowed_sel_keys = {"tag", "id", "text", "text_match", "stroke", "fill", "font_size", "attrs"}
+
     for op in ops:
         name = str(op.get("op") or "")
         sel = op.get("selector") if isinstance(op.get("selector"), dict) else {"tag": op.get("selector") or op.get("tag")}
+        unknown = set(sel.keys()) - allowed_sel_keys
+        if unknown:
+            records.append({"op": name, "selector": sel, "before": None, "after": None,
+                            "detail": f"unknown selector keys {sorted(unknown)} ignored; allowed: {sorted(allowed_sel_keys)}"})
         n_hit = 0
         for el in root.iter():
             if not match(el, sel):

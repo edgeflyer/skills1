@@ -60,7 +60,7 @@ def _rel(p: Optional[str], out: Path) -> Optional[str]:
 def payloads(rep: Dict[str, Any], st: Dict[str, Any], status: str, out: Path) -> Dict[str, Any]:
     main = rep.get("main") or {}
     files = main.get("files") or {}
-    exp = main.get("export") or {}
+    exp = (main.get("checks") or {}).get("export") or main.get("export") or {}
     mm = main.get("mapping") or {}
     unc = rep.get("uncertainty") or {}
     nodes = main.get("nodes") or {}
@@ -340,13 +340,16 @@ def verify_items(rep: Dict[str, Any], pl: Dict[str, Any], unfilled: List[str], s
         item("naming_and_semantics", st(naming_codes + topology_codes),
              {"naming": chk.get("naming"), "edge_types_used": chk.get("edge_types_used"),
               "putative_marked": chk.get("putative_marked")}, [_rel(files.get("svg"), out)]),
-        item("compartments_and_direction", st(("COMPARTMENT_MISPLACED", "EDGE_ENDPOINT_OFF", "EDGE_GEOMETRY", "TEXT_OVERLAP")),
-             {"compartments": chk.get("compartments"), "layers": chk.get("layers"),
-              "geometry_warnings": sorted(soft & {"COMPARTMENT_MISPLACED", "EDGE_ENDPOINT_OFF", "EDGE_GEOMETRY", "TEXT_OVERLAP"})},
+        item("compartments_and_direction", st(("COMPARTMENT_MISPLACED", "COMPARTMENT_MISSING", "EDGE_ENDPOINT_OFF", "EDGE_GEOMETRY", "TEXT_OVERLAP", "CHART_GEOMETRY_MISMATCH")),
+             {"compartments": chk.get("compartments"), "compartments_declared": chk.get("compartments_declared"),
+              "compartments_drawn": chk.get("compartments_drawn"),
+              "layers": chk.get("layers"), "charts": chk.get("charts"),
+              "canvas_overflow": chk.get("canvas_overflow"),
+              "geometry_warnings": sorted(soft & {"COMPARTMENT_MISPLACED", "COMPARTMENT_MISSING", "EDGE_ENDPOINT_OFF", "EDGE_GEOMETRY", "TEXT_OVERLAP", "CHART_GEOMETRY_MISMATCH"})},
              [_rel(files.get("svg"), out)]),
         item("legend_matches_glyphs", st(("LEGEND_MISSING", "LEGEND_GLYPH_MISMATCH", "LEGEND_COLOR_MISMATCH")),
              {"entries": (chk.get("legend") or {}).get("entries")}, [_rel(files.get("svg"), out)]),
-        item("exports_verified", st(export_codes, ("PDF_TEXT_OUTLINED", "EXPORT_TOOL_LIMITED")),
+        item("exports_verified", st(export_codes, ("PDF_TEXT_OUTLINED", "EXPORT_TOOL_LIMITED", "EXPORT_FONT_NOT_EMBEDDED", "FONT_CHECK_SKIPPED")),
              {"pdf": exp.get("pdf"), "pdf_fonts": exp.get("pdf_fonts"),
               "png": {k: exp.get("png", {}).get(k) for k in ("width_px", "height_px", "dpi")},
               "tools": exp.get("tools")}, [_rel(files.get("svg"), out), _rel(files.get("pdf"), out), _rel(files.get("png"), out)]),

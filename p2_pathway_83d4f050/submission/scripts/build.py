@@ -29,6 +29,20 @@ SKILL_VERSION = "1.0.0"
 CHILD = "--child" in sys.argv
 
 
+def _fnum(v: Any, default: float = 0.0) -> float:
+    try:
+        return float(v)
+    except Exception:
+        return default
+
+
+def _fmt(v: Any) -> str:
+    try:
+        return f"{float(v):.2f}"
+    except Exception:
+        return str(v)
+
+
 def hint(code: str) -> str:
     H = {
         "SPEC_JSON": "fix the JSON syntax of /app/work/pathway_spec.json (python3 -m json.tool shows the line)",
@@ -122,7 +136,8 @@ def _resolve_source(ref: str, brief: Dict[str, Any], spans: Dict[str, Dict[str, 
     """Resolve a node/edge source reference. Returns {ok, kind, quoted, file, page, cell, note}."""
     r = (ref or "").strip()
     if not r:
-        return {"ok": True, "kind": "none", "note": "no source given"}
+        return {"ok": False, "kind": "empty",
+                "note": "source is required; cite a span id, task line or cell shown by prepare.py"}
     if r in spans:
         s = spans[r]
         return {"ok": True, "kind": "span", "quoted": s["text"], "file": s["file"], "page": s.get("page"),
@@ -133,6 +148,7 @@ def _resolve_source(ref: str, brief: Dict[str, Any], spans: Dict[str, Dict[str, 
         return {"ok": True, "kind": "span", "quoted": s["text"], "file": s["file"], "page": s.get("page"),
                 "span_id": m.group(2), "note": f"file-qualified {m.group(1)}"}
     # tolerant matching: tag may lack the _sha8 disambiguator, or the page id may be unqualified
+    span_shaped = bool(re.match(r"^(?:[0-9A-Za-z_.\-]+:)?p\d+-s\d+$", r))
     m2 = re.match(r"^([0-9A-Za-z_.\-]+):(p\d+-s\d+)$", r)
     if m2:
         tag, rest = m2.group(1), m2.group(2)
@@ -159,17 +175,22 @@ def _resolve_source(ref: str, brief: Dict[str, Any], spans: Dict[str, Dict[str, 
         if len(hits) > 1:
             return {"ok": False, "kind": "missing",
                     "note": f"'{r}' is ambiguous across {len(hits)} files; qualify it as <file-tag>:{r}"}
+    if span_shaped:
+        return {"ok": False, "kind": "missing",
+                "note": f"span '{r}' not found in prepare's catalog; cite an id that prepare.py actually printed"}
+    cell_shaped = C.parse_range_ref(r) is not None
     cells = C.ref_sheet_cells(tables, r)
     if cells:
         return {"ok": True, "kind": "cells", "cells": cells,
                 "quoted": " | ".join(f"{c['cell']}={c['raw']}" for c in cells[:4]),
                 "file": cells[0].get("rel"), "cell": r}
+    if cell_shaped:
+        return {"ok": False, "kind": "cells",
+                "note": f"cell ref '{r}' does not match any cell of the input tables (out of range or wrong sheet)"}
     if r.startswith("task:"):
-        line_no = r.split(":", 1)[1]
-        task_lines = [l for l in spans.get(f"task:{line_no}", {}).values()] if isinstance(spans.get(f"task:{line_no}"), dict) else []
         if spans.get(r):
             return {"ok": True, "kind": "span", "quoted": spans[r]["text"], "file": "task.md", "span_id": r}
-        return {"ok": False, "kind": "task", "note": f"task line {line_no} not found"}
+        return {"ok": False, "kind": "task", "note": f"'{r}' not found in the task text"}
     # a quoted fragment: must appear verbatim in some span
     frag = norm_frag(r)
     if len(frag) >= 12:
@@ -178,8 +199,8 @@ def _resolve_source(ref: str, brief: Dict[str, Any], spans: Dict[str, Dict[str, 
                 return {"ok": True, "kind": "span", "quoted": s["text"][:300], "file": s["file"],
                         "page": s.get("page"), "span_id": sid, "note": "matched by quoted text"}
     if not has_text:
-        return {"ok": True, "kind": "unverifiable",
-                "note": "no extractable source text: existence cannot be checked (recorded, not a failure)"}
+        return {"ok": False, "kind": "missing",
+                "note": "no extractable source text: existence cannot be checked; cite a task: line or delete the element"}
     return {"ok": False, "kind": "missing", "note": f"'{r[:80]}' not found in any span or table cell"}
 
 
@@ -281,6 +302,8 @@ def render_stage(spec: Dict[str, Any], brief: Dict[str, Any], stage: Path, names
     pdf_text_ok = P.pdf_has_text(Path(pdf_path)) if pdf_path else False
     if pdf_path and font_info.get("checked") and not font_info.get("all_embedded"):
         soft.append({"code": "EXPORT_FONT_NOT_EMBEDDED", "detail": f"pdffonts: {[f['name'] for f in font_info.get('fonts', []) if not f['emb']]}"})
+    elif pdf_path and not font_info.get("checked"):
+        soft.append({"code": "FONT_CHECK_SKIPPED", "detail": "pdffonts unavailable; font embedding could not be verified"})
     if pdf_path and not pdf_text_ok:
         soft.append({"code": "PDF_TEXT_OUTLINED", "detail": "the PDF has no extractable text (glyphs outlined by the exporter); the SVG keeps the real text"})
 
@@ -323,6 +346,74 @@ def render_stage(spec: Dict[str, Any], brief: Dict[str, Any], stage: Path, names
             soft.append(n)
     chk["naming"] = [n.get("code") for n in naming]
     chk["edge_types_used"] = sorted({str(e.get("type")) for e in spec.get("edges") or []})
+
+    # ---- 5b. chart data reconciliation: every bar/dot must sit at the height its value dictates
+    chart_reports = build.get("chart_reports") or {}
+    chk["charts"] = []
+    for rep in chart_reports.get("reports") or []:
+        cid = str(rep.get("chart_id") or "")
+        scale = rep.get("scale") or {}
+        svg_marks = parsed.get("chart_marks", {}).get(cid, [])
+        entry = {"chart_id": cid, "type": rep.get("type"), "scale": scale,
+                 "marks": len(rep.get("marks") or []), "svg_marks": len(svg_marks), "mismatches": []}
+        if rep.get("type") in ("bar", "dot") and scale:
+            lo = _fnum(scale.get("ymin"), 0.0)
+            hi = _fnum(scale.get("ymax"), 1.0)
+            y0 = _fnum(scale.get("y0_px"))
+            y1 = _fnum(scale.get("y1_px"))
+            ybase = _fnum(scale.get("ybase_px"))
+            span = max(1e-9, hi - lo)
+            # independent read-back: compare the SVG's own geometry (parse_svg) with the value
+            for sm in svg_marks:
+                if sm.get("value") is None:
+                    continue
+                exp_y = y1 - (y1 - y0) * ((sm["value"] - lo) / span)
+                exp_top = min(exp_y, ybase)
+                exp_h = max(0.0, abs(ybase - exp_y))
+                if "h" in sm and (abs(exp_top - float(sm["y"])) > 1.0 or abs(exp_h - float(sm["h"])) > 1.0):
+                    entry["mismatches"].append({"src": sm.get("src"), "value": sm["value"],
+                                                "expected": {"top": _fmt(exp_top), "h": _fmt(exp_h)},
+                                                "actual": {"top": sm["y"], "h": sm["h"]}})
+                elif "cy" in sm and abs(exp_y - float(sm["cy"])) > 1.0:
+                    entry["mismatches"].append({"src": sm.get("src"), "value": sm["value"],
+                                                "expected": {"cy": _fmt(exp_y)},
+                                                "actual": {"cy": sm["cy"]}})
+        chk["charts"].append(entry)
+        if entry["mismatches"]:
+            hard.append({"code": "CHART_GEOMETRY_MISMATCH", "where": f"charts[{cid}]",
+                         "hint": hint("SPEC_SHAPE"),
+                         "detail": f"{len(entry['mismatches'])} bar/dot marks are drawn at heights that do not match their source values (expected vs actual in verification.json)"})
+        elif rep.get("type") in ("bar", "dot") and rep.get("marks") and not svg_marks:
+            hard.append({"code": "CHART_GEOMETRY_MISMATCH", "where": f"charts[{cid}]",
+                         "hint": hint("SPEC_SHAPE"), "detail": "marks present in the report but absent from the SVG"})
+
+    # ---- 5c. compartment count: declared compartments must all appear in the SVG
+    spec_zones = sorted({str(c.get("zone") or c.get("id") or "") for c in spec.get("compartments") or [] if isinstance(c, dict)})
+    svg_zones = sorted({c["zone"] for c in parsed["compartments"] if c.get("zone")})
+    chk["compartments_declared"] = spec_zones
+    chk["compartments_drawn"] = svg_zones
+    missing_zones = [z for z in spec_zones if z not in svg_zones]
+    if missing_zones:
+        hard.append({"code": "COMPARTMENT_MISSING", "where": "svg read-back",
+                     "hint": hint("SPEC_SHAPE"),
+                     "detail": f"compartments declared but not drawn: {missing_zones}"})
+
+    # ---- 5d. canvas bounds: nothing may fall outside the SVG canvas
+    canvas_h = parsed.get("canvas", {}).get("height") or 0.0
+    canvas_w = parsed.get("canvas", {}).get("width") or 0.0
+    overflow = []
+    for t in parsed["texts"]:
+        if t.get("in_node"):
+            continue
+        if t["y"] > canvas_h + 0.5 or t["x"] > canvas_w + 0.5:
+            overflow.append(f"text '{t['text'][:20]}' at ({t['x']:.0f},{t['y']:.0f})")
+    for c in parsed["compartments"]:
+        if c.get("y", 0.0) + c.get("h", 0.0) > canvas_h + 0.5 or c.get("x", 0.0) + c.get("w", 0.0) > canvas_w + 0.5:
+            overflow.append(f"compartment {c['zone']}")
+    if overflow:
+        soft.append({"code": "ELEMENT_OVERFLOW", "where": "canvas",
+                     "detail": f"elements outside the {canvas_w:.0f}x{canvas_h:.0f} canvas: {overflow[:4]}"})
+    chk["canvas_overflow"] = overflow
     uncertain_ids = [str(e.get("id") or f"{e.get('from')}->{e.get('to')}") for e in spec.get("edges") or []
                      if str(e.get("certainty") or "confirmed") in ("putative", "unknown")]
     drawn_as_putative = {k for k, v in build.get("edges", {}).items() if v.get("type") == "putative"}
@@ -440,7 +531,9 @@ print(rep["sha256"])
              "make_figure": str(src_dir / "make_figure.py"), "spec": str(src_dir / "pathway_spec.json")}
     checks_out = {"svg_reverse_read": chk["svg_reverse_read"], "naming": chk["naming"],
                   "edge_types_used": chk["edge_types_used"], "putative_marked": chk["putative_marked"],
-                  "compartments": chk["compartments"], "layers": chk["layers"], "legend": chk["legend"],
+                  "compartments": chk["compartments"], "compartments_declared": chk.get("compartments_declared"),
+                  "compartments_drawn": chk.get("compartments_drawn"), "layers": chk["layers"],
+                  "legend": chk["legend"], "charts": chk.get("charts"), "canvas_overflow": chk.get("canvas_overflow"),
                   "rerun": rerun,
                   "export": {"pdf": {"vector": True, "fonts": font_info, "text_extractable": pdf_text_ok},
                              "png": {"dpi": export.get("png_dpi")}, "tools": export.get("tools")}}
@@ -543,18 +636,28 @@ def _publish(stage: Path, out: Path, rep: Dict[str, Any], names: Dict[str, str])
             except OSError:
                 shutil.copy2(str(src), str(dst))
             files[k] = str(dst)
-    src_dir = Path(files.get("make_figure", "")).parent
-    if src_dir.is_dir():
-        dst_dir = out / "source"
-        dst_dir.mkdir(parents=True, exist_ok=True)
-        for f in src_dir.glob("*"):
-            if f.is_file():
-                try:
-                    os.replace(str(f), str(dst_dir / f.name))
-                except OSError:
-                    shutil.copy2(str(f), str(dst_dir / f.name))
-        files["make_figure"] = str(dst_dir / "make_figure.py")
-        files["spec"] = str(dst_dir / "pathway_spec.json")
+    mf = files.get("make_figure") or ""
+    src_dir = Path(mf).parent if mf else None
+    if src_dir is not None and src_dir.is_dir():
+        try:
+            in_stage = os.path.commonpath([str(src_dir.resolve()), str(stage.resolve())]) == str(stage.resolve())
+        except ValueError:
+            in_stage = False
+        if not in_stage:
+            files["make_figure"] = ""
+            files["spec"] = ""
+            rep["main"]["files"] = files
+        else:
+            dst_dir = out / "source"
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            for f in src_dir.glob("*"):
+                if f.is_file():
+                    try:
+                        os.replace(str(f), str(dst_dir / f.name))
+                    except OSError:
+                        shutil.copy2(str(f), str(dst_dir / f.name))
+            files["make_figure"] = str(dst_dir / "make_figure.py")
+            files["spec"] = str(dst_dir / "pathway_spec.json")
     ed = rep.get("edit") or {}
     if ed.get("mode") == "inplace":
         for k in ("edited_svg", "edited_pdf", "edited_png"):
@@ -583,7 +686,7 @@ def _render_inplace(spec: Dict[str, Any], brief: Dict[str, Any], stage: Path, na
     edit = spec.get("edit") or {}
     base = str(edit.get("base") or "")
     _input = C.paths()["input"]
-    cands = [Path(base), _input / base, Path("/app/input") / base, Path("/input") / base,
+    cands = [Path(base), _input / base, Path("/input") / base, Path("/app/input") / base,
              *[Path(b["path"]) for b in (brief.get("inventory") or []) if isinstance(b, dict)
                and Path(str(b.get("path") or "")).name == Path(base).name]]
     base_path = next((c for c in cands if c.is_file()), None)
@@ -751,8 +854,13 @@ def main() -> None:
     C.write_json(P_["work"] / "build_report.json", new_rep)
     import finish
 
-    finish.write_result(final=final, note="build.py: staged render passed and was published to /app/output")
-    hard = new_rep.get("hard_fails") or []
+    wr = finish.write_result(final=final, note="build.py: staged render passed and was published to /app/output")
+    hard = list(new_rep.get("hard_fails") or [])
+    seen = {(h.get("code"), h.get("where")) for h in hard}
+    for h in wr.get("hard_fails") or []:
+        if (h.get("code"), h.get("where")) not in seen:
+            hard.append(h)
+            seen.add((h.get("code"), h.get("where")))
     status = "complete" if not hard else ("failed" if new_rep.get("fatal") else "partial")
     nxt = "done" if not hard else ("repair_spec" if not final else "final")
     if hard and any(h.get("code") in ("CONTRACT_FIELD_UNFILLED", "CONTRACT_SCHEMA_VIOLATION") for h in hard):

@@ -28,7 +28,7 @@ EXPORT_TOOL_TIMEOUT_S = 60.0
 def paths() -> Dict[str, Path]:
     env = os.environ
     d = {
-        "input": Path(env.get("PATHWAY_INPUT_DIR", "/app/input")),
+        "input": Path(env.get("PATHWAY_INPUT_DIR", "/input")),
         "work": Path(env.get("PATHWAY_WORK_DIR", "/app/work")),
         "output": Path(env.get("PATHWAY_OUTPUT_DIR", "/app/output")),
         "skill": Path(__file__).resolve().parent.parent,
@@ -719,6 +719,8 @@ def ref_sheet_cells(tables: List[Dict[str, Any]], ref: str) -> List[Dict[str, An
             for cn in range(c1, c2 + 1):
                 name = _cell_name(rn - 1, cn - 1)
                 v = cells.get(name)
+                if v is None:
+                    continue  # out-of-range or blank: never fabricate a cell
                 out.append({"table": t["id"], "rel": t.get("rel"), "cell": name, "row": rn, "col": cn,
                             "raw": (v.get("raw") if isinstance(v, dict) else v)})
         if out:

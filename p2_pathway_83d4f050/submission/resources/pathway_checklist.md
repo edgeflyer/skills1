@@ -38,7 +38,7 @@
 
 ## 6. In-place edit ops (detail)
 
-- `relabel`: `{"op":"relabel","selector":{"text":"old label"},"text":"new label"}` (also selector by `tag`, `id`, or `attrs` like `{"stroke":"#000000"}`).
+- `relabel`: `{"op":"relabel","selector":{"text":"old label"},"text":"new label"}` (selector keys: `tag`, `id`, `text`, `stroke`, `fill`, `font_size`, `attrs`; text matches EXACTLY - use `{"text":"STAT3","text_match":"contains"}` for substrings, so "IL6" never hits "IL6R").
 - `recolor`: `{"op":"recolor","selector":{"stroke":"#000000"},"stroke":"#0072B2","fill":"#E6F2F9"}`.
 - `font`: `{"op":"font","selector":{"tag":"text"},"family":"Arial","size":"11"}`.
 - `style`: `{"op":"style","selector":{"id":"legend-box"},"props":{"stroke-width":"1.2"}}`.
