@@ -1,0 +1,37 @@
+{
+  "figure": {"name": "demo_photoreactor", "mode": "apparatus", "title": "Continuous-flow photo-oxidation set-up", "width_mm": 180, "lang": "en"},
+  "nodes": [
+    {"id": "T1", "no": "1", "label": "Feed reservoir T1", "kind": "reservoir", "params": "0.10 M in MeCN", "source": "methods:p1-s01"},
+    {"id": "P1", "no": "2", "label": "Syringe pump P1", "kind": "pump", "params": "0.50 mL/min", "source": "methods:p2-s01"},
+    {"id": "G1", "no": "3", "label": "O2 cylinder G1", "kind": "gas_supply", "params": "5.0 mL/min", "source": "methods:p3-s01"},
+    {"id": "M1", "no": "4", "label": "T-mixer M1", "kind": "mixer", "source": "methods:p3-s01"},
+    {"id": "R1", "no": "5", "label": "Photoreactor R1 (PFA coil)", "kind": "reactor", "params": "1.0 mm i.d., 10 mL", "source": "methods:p4-s01"},
+    {"id": "L1", "no": "6", "label": "Blue LED array L1", "kind": "light_source", "params": "450 nm", "source": "methods:p5-s01"},
+    {"id": "D1", "no": "7", "label": "In-line UV-vis detector D1", "kind": "detector", "source": "methods:p6-s01"},
+    {"id": "PC", "no": "8", "label": "PC logger", "kind": "computer", "source": "methods:p6-s01"},
+    {"id": "C1", "no": "9", "label": "Product flask C1", "kind": "collector", "source": "methods:p7-s01"},
+    {"id": "W1", "no": "10", "label": "Gas vent W1", "kind": "waste", "source": "methods:p7-s01"}
+  ],
+  "edges": [
+    {"from": "T1", "to": "P1", "flow": "material", "source": "methods:p2-s01"},
+    {"from": "P1", "to": "M1", "flow": "material", "source": "methods:p3-s01"},
+    {"from": "G1", "to": "M1", "flow": "material", "label": "O2", "source": "methods:p3-s01"},
+    {"from": "M1", "to": "R1", "flow": "material", "source": "methods:p4-s01"},
+    {"from": "L1", "to": "R1", "flow": "energy", "label": "450 nm light", "source": "methods:p5-s01"},
+    {"from": "R1", "to": "D1", "flow": "material", "source": "methods:p6-s01"},
+    {"from": "D1", "to": "PC", "flow": "information", "label": "absorbance", "source": "methods:p6-s01"},
+    {"from": "D1", "to": "C1", "flow": "material", "source": "methods:p7-s01"},
+    {"from": "D1", "to": "W1", "flow": "waste", "label": "separated gas", "source": "methods:p7-s01"},
+    {"from": "C1", "to": "T1", "flow": "material", "role": "recycle", "exit_condition": "conversion ≥ 95 %", "source": "methods:p8-s01"}
+  ],
+  "insets": [{"letter": "A", "focus": ["R1"], "title": "Photoreactor R1",
+    "nodes": [
+      {"id": "coil", "label": "PFA coil", "kind": "reactor", "source": "methods:p4-s01"},
+      {"id": "led", "label": "LED array", "kind": "light_source", "source": "methods:p5-s01"},
+      {"id": "fan", "label": "Cooling fan", "kind": "cooler", "source": "methods:p5-s01"}],
+    "edges": [
+      {"from": "led", "to": "coil", "flow": "energy", "source": "methods:p5-s01"},
+      {"from": "fan", "to": "coil", "flow": "energy", "label": "cooling", "source": "methods:p5-s01"}]}],
+  "uncertainty": [],
+  "contract_values": {}
+}

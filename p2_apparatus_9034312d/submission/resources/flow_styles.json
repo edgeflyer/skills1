@@ -1,0 +1,317 @@
+{
+ "_doc": "Single source of truth for connector and unit styling. diagram_svg.py reads it for drawing AND for the legend, so legend == drawn style by construction. Grayscale-safe: every flow differs in dash pattern and/or width, not only colour.",
+ "flows": {
+  "material": {
+   "stroke": "#1F5A8A",
+   "width": 2.4,
+   "dash": "",
+   "head": "triangle",
+   "en": "Material flow",
+   "zh": "物料流"
+  },
+  "energy": {
+   "stroke": "#C85A17",
+   "width": 2.2,
+   "dash": "8 4",
+   "head": "barb",
+   "en": "Energy (heat / power / light)",
+   "zh": "能量流（热/电/光）"
+  },
+  "information": {
+   "stroke": "#1B7F6E",
+   "width": 1.5,
+   "dash": "2.5 3.5",
+   "head": "open",
+   "en": "Information / control signal",
+   "zh": "信息/控制信号"
+  },
+  "waste": {
+   "stroke": "#6E6E6E",
+   "width": 1.8,
+   "dash": "10 3 2 3",
+   "head": "triangle",
+   "en": "Waste / exhaust outlet",
+   "zh": "废料/尾气出口"
+  },
+  "sequence": {
+   "stroke": "#2F3B48",
+   "width": 1.8,
+   "dash": "",
+   "head": "triangle",
+   "en": "Step order",
+   "zh": "步骤顺序"
+  },
+  "dependency": {
+   "stroke": "#6A4C93",
+   "width": 1.6,
+   "dash": "6 3",
+   "head": "open",
+   "en": "Depends on (input -> output)",
+   "zh": "依赖关系（前序产出→后续输入）"
+  }
+ },
+ "inferred_override": {
+  "dash": "3 3",
+  "head": "open",
+  "label_suffix": " ?",
+  "meaning": "relation inferred, not stated in the source"
+ },
+ "categories": {
+  "material": {
+   "fill": "#EAF2FA",
+   "stroke": "#1F5A8A",
+   "en": "Material-handling unit",
+   "zh": "物料处理单元"
+  },
+  "energy": {
+   "fill": "#FCEFE6",
+   "stroke": "#B4501A",
+   "en": "Energy / heating / light unit",
+   "zh": "能量/加热/光源单元"
+  },
+  "information": {
+   "fill": "#E6F4F1",
+   "stroke": "#1B7F6E",
+   "en": "Sensing / control unit",
+   "zh": "检测/控制单元"
+  },
+  "output": {
+   "fill": "#EEF0F3",
+   "stroke": "#3F4A57",
+   "en": "Product / output",
+   "zh": "产物/输出"
+  },
+  "waste": {
+   "fill": "#F4F4F4",
+   "stroke": "#6E6E6E",
+   "en": "Waste outlet",
+   "zh": "废料出口"
+  },
+  "terminal": {
+   "fill": "#E9EDF2",
+   "stroke": "#2F3B48",
+   "en": "Start / end",
+   "zh": "开始/结束"
+  },
+  "step": {
+   "fill": "#FFFFFF",
+   "stroke": "#2F3B48",
+   "en": "Process step",
+   "zh": "工艺步骤"
+  },
+  "decision": {
+   "fill": "#FFF6DD",
+   "stroke": "#8A6100",
+   "en": "Decision / exit check",
+   "zh": "判断/终止条件"
+  },
+  "data": {
+   "fill": "#F4F1FA",
+   "stroke": "#5B4B8A",
+   "en": "Data / record",
+   "zh": "数据/记录"
+  },
+  "goal": {
+   "fill": "#F3ECFB",
+   "stroke": "#6A4C93",
+   "en": "Goal",
+   "zh": "目标"
+  },
+  "input": {
+   "fill": "#EEF3FF",
+   "stroke": "#3B5BA9",
+   "en": "Input",
+   "zh": "输入"
+  },
+  "method": {
+   "fill": "#FFFFFF",
+   "stroke": "#2F3B48",
+   "en": "Method / task",
+   "zh": "方法/任务"
+  },
+  "milestone": {
+   "fill": "#FFF4D6",
+   "stroke": "#A86B0C",
+   "en": "Milestone / deliverable gate",
+   "zh": "里程碑/交付节点"
+  }
+ },
+ "node_kinds": {
+  "source": {
+   "category": "material",
+   "icon": "bottle"
+  },
+  "reagent": {
+   "category": "material",
+   "icon": "bottle"
+  },
+  "gas_supply": {
+   "category": "material",
+   "icon": "cylinder"
+  },
+  "vessel": {
+   "category": "material",
+   "icon": "beaker"
+  },
+  "tank": {
+   "category": "material",
+   "icon": "beaker"
+  },
+  "reservoir": {
+   "category": "material",
+   "icon": "beaker"
+  },
+  "pump": {
+   "category": "material",
+   "icon": "pump"
+  },
+  "valve": {
+   "category": "material",
+   "icon": "valve"
+  },
+  "mixer": {
+   "category": "material",
+   "icon": "mixer"
+  },
+  "reactor": {
+   "category": "material",
+   "icon": "reactor"
+  },
+  "column": {
+   "category": "material",
+   "icon": "column"
+  },
+  "separator": {
+   "category": "material",
+   "icon": "column"
+  },
+  "filter": {
+   "category": "material",
+   "icon": "filter"
+  },
+  "sample": {
+   "category": "material",
+   "icon": "tube"
+  },
+  "instrument": {
+   "category": "material",
+   "icon": "dial"
+  },
+  "component": {
+   "category": "material",
+   "icon": null
+  },
+  "chip": {
+   "category": "material",
+   "icon": "chip"
+  },
+  "electrode": {
+   "category": "energy",
+   "icon": "electrode"
+  },
+  "heater": {
+   "category": "energy",
+   "icon": "heater"
+  },
+  "cooler": {
+   "category": "energy",
+   "icon": "cooler"
+  },
+  "light_source": {
+   "category": "energy",
+   "icon": "light"
+  },
+  "power_supply": {
+   "category": "energy",
+   "icon": "power"
+  },
+  "energy": {
+   "category": "energy",
+   "icon": "power"
+  },
+  "sensor": {
+   "category": "information",
+   "icon": "gauge"
+  },
+  "detector": {
+   "category": "information",
+   "icon": "screen"
+  },
+  "analyzer": {
+   "category": "information",
+   "icon": "screen"
+  },
+  "controller": {
+   "category": "information",
+   "icon": "monitor"
+  },
+  "computer": {
+   "category": "information",
+   "icon": "monitor"
+  },
+  "collector": {
+   "category": "output",
+   "icon": "tube"
+  },
+  "product": {
+   "category": "output",
+   "icon": "tube"
+  },
+  "waste": {
+   "category": "waste",
+   "icon": "drain"
+  },
+  "start": {
+   "category": "terminal",
+   "icon": null
+  },
+  "end": {
+   "category": "terminal",
+   "icon": null
+  },
+  "step": {
+   "category": "step",
+   "icon": null
+  },
+  "decision": {
+   "category": "decision",
+   "icon": null
+  },
+  "data": {
+   "category": "data",
+   "icon": null
+  },
+  "output": {
+   "category": "output",
+   "icon": null
+  },
+  "goal": {
+   "category": "goal",
+   "icon": null
+  },
+  "input": {
+   "category": "input",
+   "icon": null
+  },
+  "method": {
+   "category": "method",
+   "icon": null
+  },
+  "task": {
+   "category": "method",
+   "icon": null
+  },
+  "milestone": {
+   "category": "milestone",
+   "icon": null
+  },
+  "deliverable": {
+   "category": "output",
+   "icon": null
+  },
+  "unspecified": {
+   "category": "material",
+   "icon": null
+  }
+ }
+}

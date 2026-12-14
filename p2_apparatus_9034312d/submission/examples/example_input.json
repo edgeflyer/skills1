@@ -1,0 +1,16 @@
+{
+  "case_id": "DEMO-APPARATUS",
+  "task": "Draw the continuous-flow photo-oxidation apparatus described in the methods as an editable figure; distinguish material, energy and information flows and magnify the photoreactor.",
+  "output_contract": ["case_id", "status", "editable_source", "export_artifact", "content_map", "compliance_checks", "exceptions"],
+  "runtime_files": "Actual source plus artifacts/figure-workorder.json",
+  "_methods_text": [
+    "The substrate solution (0.10 M benzyl alcohol in acetonitrile) was stored in feed reservoir T1.",
+    "Syringe pump P1 delivered the substrate solution at 0.50 mL/min.",
+    "Oxygen from cylinder G1 was dosed at 5.0 mL/min and combined with the liquid in T-mixer M1.",
+    "The segmented flow entered photoreactor R1, a PFA coil (1.0 mm i.d., 10 mL).",
+    "The coil was wrapped around a blue LED array L1 (450 nm) and cooled by a fan.",
+    "The outlet passed an in-line UV-vis detector D1 whose absorbance was logged by a PC.",
+    "The product was collected in flask C1 and the separated gas left through vent W1.",
+    "Below 95 % conversion the collected solution was returned to T1 and passed through R1 again."
+  ]
+}
